@@ -5,8 +5,12 @@ import { createServer as secure } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { Refused } from './store.mjs';
 
-const PAGE = Object.fromEntries([['/', 'index.html', 'text/html'], ['/admin.js', 'admin.js', 'text/javascript'], ['/admin.css', 'admin.css', 'text/css']]
-  .map(([path, file, type]) => [path, { type: `${type}; charset=utf-8`, body: readFileSync(new URL(`../page/${file}`, import.meta.url)) }]));
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', wasm: 'application/wasm' };
+const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ...['admin.js', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm'].map(f => [`/${f}`, f])]
+  .map(([path, file]) => [path, { type: TYPES[file.split('.').pop()], body: readFileSync(new URL(`../page/${file}`, import.meta.url)),
+    /* (the reader needs WebAssembly, and its engine is large and changes only with the server's version) */
+    ...(path === '/view' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } : {}),
+    ...(file.startsWith('pdfium/') ? { 'Cache-Control': 'private, max-age=86400' } : {}) }]));
 const HEADERS = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -62,11 +66,15 @@ export function rightsServer(store, { tls, now = () => Date.now() } = {}) {
     if (is('GET', /^\/api\/users$/)) { admin(me); return { users: store.users() }; }
     if (is('POST', /^\/api\/users$/)) { admin(me); return store.addUser(me.name, await bodyOf(req)); }
     if ((m = is('PATCH', /^\/api\/users\/([\w-]{36})$/))) { admin(me); await store.changeUser(me, m[1], await bodyOf(req)); return {}; }
+    if (is('GET', /^\/api\/groups$/)) { author(me); return { groups: store.groups() }; }
+    if (is('POST', /^\/api\/groups$/)) { admin(me); return store.addGroup(me, (await bodyOf(req)).name); }
+    if ((m = is('DELETE', /^\/api\/groups\/([\w-]{36})$/))) { admin(me); store.removeGroup(me, m[1]); return {}; }
+    if ((m = is('POST', /^\/api\/groups\/([\w-]{36})\/members$/))) { admin(me); store.member(me, m[1], await bodyOf(req)); return {}; }
     if (is('GET', /^\/api\/docs$/)) { author(me); return { docs: store.docs(me) }; }
     if (is('POST', /^\/api\/docs$/)) { author(me); return store.addDoc(me, await bodyOf(req)); }
-    if ((m = is('PATCH', /^\/api\/docs\/([\w-]{36})$/))) { author(me); store.revokeDoc(me, m[1], (await bodyOf(req)).revoked); return {}; }
+    if ((m = is('PATCH', /^\/api\/docs\/([\w-]{36})$/))) { author(me); const b = await bodyOf(req); if (b.watermark !== undefined) store.setWatermark(me, m[1], b.watermark); if (b.revoked !== undefined || b.watermark === undefined) store.revokeDoc(me, m[1], b.revoked); return {}; }
     if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/people$/))) { author(me); store.grant(me, m[1], await bodyOf(req)); return {}; }
-    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/revoke$/))) { author(me); store.revoke(me, m[1], (await bodyOf(req)).name); return {}; }
+    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/revoke$/))) { author(me); store.revoke(me, m[1], await bodyOf(req)); return {}; }
     if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/open$/))) return store.openDoc(me, m[1], (await bodyOf(req)).device);
     if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/check$/))) return store.checkDoc(me, m[1], (await bodyOf(req)).device);
     if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/owner$/))) { store.handOver(me, m[1], (await bodyOf(req)).name); return {}; }
@@ -85,12 +93,13 @@ export function rightsServer(store, { tls, now = () => Date.now() } = {}) {
 
   const answer = async (req, res) => {
     const path = (req.url ?? '/').split('?')[0];
-    const send = (status, type, body) => { res.writeHead(status, { ...HEADERS, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body) }); res.end(req.method === 'HEAD' ? undefined : body); };
+    const send = (status, type, body, more = {}) => { res.writeHead(status, { ...HEADERS, ...more, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body) }); res.end(req.method === 'HEAD' ? undefined : body); };
     try {
       if (path.startsWith('/api/')) return send(200, 'application/json', JSON.stringify(await api(req, path)));
       const page = req.method === 'GET' || req.method === 'HEAD' ? PAGE[path] : undefined;
       if (!page) throw new Refused(404, 'not-found', 'There is nothing here.');
-      send(200, page.type, page.body);
+      const { type, body, ...more } = page;
+      send(200, type, body, more);
     } catch (e) {
       const known = e instanceof Refused;
       /* (what broke stays in the server's own log) */

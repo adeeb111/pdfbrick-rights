@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Read a document</title>
+<link rel="stylesheet" href="/admin.css">
+<link rel="stylesheet" href="/view.css">
+</head>
+<body>
+<header hidden>
+  <strong id="title">Read a document</strong>
+  <span id="where" class="soft"></span>
+  <span class="grow"></span>
+  <button id="less" aria-label="Smaller">−</button><button id="more" aria-label="Larger">+</button>
+  <button id="close">Close document</button>
+  <button id="out">Sign out</button>
+</header>
+<p id="said" role="status" hidden></p>
+<main></main>
+<p id="noprint">This document cannot be printed from the browser.</p>
+<script type="module" src="/view.js"></script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 /* The admin page. Every name and title is put in as text, never as HTML. The session lives in this tab only. */
-const RIGHTS = [['print', 'Print'], ['copy', 'Copy text'], ['edit', 'Edit'], ['annotate', 'Comment'], ['fill', 'Fill in forms'], ['assemble', 'Move pages']];
+const RIGHTS = [['print', 'Print'], ['copy', 'Copy text'], ['edit', 'Edit'], ['annotate', 'Comment'], ['fill', 'Fill in forms'], ['assemble', 'Move pages'], ['ai', 'AI assistants']];
 const NAMES = Object.fromEntries(RIGHTS), ROLES = [['reader', 'Reader: opens documents'], ['author', 'Author: protects documents too'], ['admin', 'Admin: manages everything']];
 const $ = s => document.querySelector(s), main = $('main');
 let token = sessionStorage.getItem('rights'), me = null, page = 'docs';
@@ -48,17 +48,19 @@ const status = p => p.revoked ? 'Taken away' : !p.active ? 'Account off' : p.unt
 
 const PAGES = {
   async docs() {
-    if (me.role === 'reader') return [el('h1', {}, 'Documents'), el('p', { className: 'soft' }, 'Open your documents in PDFBrick.')];
-    const { docs } = await api('GET', 'docs');
+    if (me.role === 'reader') return [el('h1', {}, 'Documents'), el('p', { className: 'soft' }, 'Open your documents in PDFBrick, or here in the browser.'), el('a', { className: 'button go', href: '/view' }, 'Read a document')];
+    const { docs } = await api('GET', 'docs'), { groups } = await api('GET', 'groups');
     if (!docs.length) return [el('h1', {}, 'Documents'), el('p', { className: 'soft' }, 'Nothing yet. Protect a PDF in PDFBrick and it shows here.')];
     return [el('h1', {}, 'Documents'), ...docs.map(d => el('section', { className: 'card' },
       el('div', { className: 'row' }, el('div', { className: 'grow' }, el('h2', {}, d.title), el('span', { className: 'soft' }, `${d.owner}, ${day(d.created)}${d.revoked ? '. Closed to everyone' : ''}`)),
         el('button', { onclick: act(async () => { if (!d.revoked && !confirm(`Close "${d.title}" to everyone?`)) return false; await api('PATCH', `docs/${d.id}`, { revoked: !d.revoked }); }, d.revoked ? 'Open again.' : 'Closed to everyone.') }, d.revoked ? 'Open again' : 'Close to everyone'),
+        el('button', { onclick: act(() => api('PATCH', `docs/${d.id}`, { watermark: !d.watermark }), d.watermark ? 'No name on the pages.' : 'Each reader sees their own name across the pages.') }, d.watermark ? 'Name on pages: on' : 'Name on pages: off'),
         el('button', { onclick: () => history(d) }, 'History'),
         me.role === 'admin' ? el('button', { onclick: act(async () => { const n = prompt(`Hand "${d.title}" over to which author?`); if (!n) return false; await api('POST', `docs/${d.id}/owner`, { name: n }); }, 'Handed over.') }, 'Hand over') : null),
-      table(['Person', 'May', 'Access', ''], d.people.map(p => [p.name, ['Read', ...p.rights.map(r => NAMES[r])].join(', '), [status(p), !p.revoked && offline(p.offline)].filter(Boolean).join('. '),
-        p.revoked ? '' : el('button', { onclick: act(() => api('POST', `docs/${d.id}/revoke`, { name: p.name }), `${p.name} can no longer open it.`) }, 'Take away')])),
-      el('form', { className: 'row', onsubmit: act(f => api('POST', `docs/${d.id}/people`, { name: f.get('name'), rights: f.getAll('rights'), until: endOf(f.get('until')), offline: Number(f.get('offline')) }), 'Access given.') },
+      table(['Person', 'May', 'Access', ''], d.people.map(p => [p.group ? `${p.name} (group of ${p.members})` : p.name, ['Read', ...p.rights.map(r => NAMES[r])].join(', '), [status(p), !p.revoked && offline(p.offline)].filter(Boolean).join('. '),
+        p.revoked ? '' : el('button', { onclick: act(() => api('POST', `docs/${d.id}/revoke`, p.group ? { group: p.name } : { name: p.name }), `${p.name} can no longer open it.`) }, 'Take away')])),
+      el('form', { className: 'row', onsubmit: act(f => api('POST', `docs/${d.id}/people`, { ...(f.get('to') ? { group: f.get('to') } : { name: f.get('name') }), rights: f.getAll('rights'), until: endOf(f.get('until')), offline: Number(f.get('offline')) }), 'Access given.') },
+        groups.length ? el('select', { name: 'to', 'aria-label': 'A person or a group', onchange: e => { const n = e.target.form.elements.name; n.hidden = !!e.target.value; n.required = !e.target.value; } }, el('option', { value: '' }, 'A person'), ...groups.map(g => el('option', { value: g.name }, `Group: ${g.name}`))) : null,
         el('input', { name: 'name', required: true, placeholder: 'Name of the person', 'aria-label': 'Name of the person', className: 'grow' }),
         ...RIGHTS.map(([v, l]) => el('label', { className: 'tick' }, el('input', { type: 'checkbox', name: 'rights', value: v }), l)),
         el('label', { className: 'tick' }, 'Until', el('input', { type: 'date', name: 'until' })), el('select', { name: 'offline', 'aria-label': 'Reading without the server' }, ...OFFLINE.map(([v, l]) => el('option', { value: v }, l))), el('button', { className: 'go' }, 'Give access'))))];
@@ -74,6 +76,15 @@ const PAGES = {
       el('section', { className: 'card' }, table(['Name', 'Role', 'Account', ''], users.map(u => [u.name,
         el('select', { 'aria-label': `Role of ${u.name}`, onchange: act2(e => api('PATCH', `users/${u.id}`, { role: e.target.value }), 'Role changed.') }, ...ROLES.map(([v]) => el('option', { value: v, selected: v === u.role }, v))), u.active ? 'On' : 'Off',
         el('div', { className: 'row' }, el('button', { onclick: () => newPassword(u) }, 'New password'), el('button', { onclick: () => devices(u) }, 'Devices'), el('button', { onclick: act(() => api('PATCH', `users/${u.id}`, { active: !u.active }), u.active ? `${u.name} is signed out and cannot sign in.` : `${u.name} can sign in again.`) }, u.active ? 'Turn off' : 'Turn on'))])))];
+  },
+  async groups() {
+    const { groups } = await api('GET', 'groups');
+    return [el('h1', {}, 'Groups'),
+      el('form', { className: 'card row', onsubmit: act(f => api('POST', 'groups', { name: f.get('name') }), 'Group added.') }, el('input', { name: 'name', required: true, placeholder: 'Name of the group', 'aria-label': 'Name of the group', className: 'grow', autocomplete: 'off' }), el('button', { className: 'go' }, 'Add')),
+      ...groups.map(g => el('section', { className: 'card' },
+        el('div', { className: 'row' }, el('h2', { className: 'grow' }, g.name), el('button', { onclick: act(async () => { if (!confirm(`Remove the group "${g.name}"? People who have access only through it lose it.`)) return false; await api('DELETE', `groups/${g.id}`); }, 'Group removed.') }, 'Remove group')),
+        g.members.length ? table(['Person', ''], g.members.map(n => [n, el('button', { onclick: act(() => api('POST', `groups/${g.id}/members`, { name: n, on: false }), `${n} is out of the group.`) }, 'Take out')])) : el('p', { className: 'soft' }, 'Nobody is in it yet.'),
+        el('form', { className: 'row', onsubmit: act(f => api('POST', `groups/${g.id}/members`, { name: f.get('name'), on: true }), 'Added to the group.') }, el('input', { name: 'name', required: true, placeholder: 'Name of the person', 'aria-label': 'Name of the person', className: 'grow' }), el('button', { className: 'go' }, 'Put in'))))];
   },
   async log() { return [el('h1', {}, 'History'), el('section', { className: 'card' }, entries((await api('GET', 'log')).log))]; },
 };

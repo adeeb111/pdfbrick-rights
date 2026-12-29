@@ -72,6 +72,24 @@ test('a backup brings everything back in another place; a new master key loses n
   renameSync(join(dir, 'keys.json'), join(dir, 'keys.next.json')); writeFileSync(join(dir, 'keys.json'), old); s = openStore(dir, () => clock); assert.equal(keyIn(s), key); s.close();
   s = openStore(join(away, 'new'), () => clock); await assert.rejects(s.resetPassword('Nobody', PASS)); await s.resetPassword('Ben', `${PASS}3`); assert.equal((await s.login('Ben', `${PASS}3`)).role, 'admin'); s.close(); rmSync(away, { recursive: true, force: true, maxRetries: 3 });
 });
+test('a group gives access to everyone in it, and only while they are in it; a person\'s own access comes first', async () => {
+  const g = await call('Root', 'POST', 'groups', { name: 'Sales' }), h = await call('Root', 'POST', 'groups', { name: 'Reviewers' }), put = (id, on) => call('Root', 'POST', `groups/${id}/members`, { name: 'Ben', on });
+  assert.equal((await call('Ann', 'POST', 'groups', { name: 'Mine' })).status, 403); assert.equal((await call('Ben', 'GET', 'groups')).status, 403); assert.equal((await call('Root', 'POST', 'groups', { name: 'sales' })).status, 409);
+  const id = await protect([{ group: 'Sales', rights: ['print'], offline: 24 }, { group: 'Reviewers', rights: ['annotate', 'ai'], until: clock + DAY, offline: 1 }]);
+  const open = async () => { const r = await call('Ben', 'POST', `docs/${id}/open`, { device }); return r.licence ? JSON.parse(r.licence) : r.code; };
+  assert.equal(await open(), 'no-access'); await put(g.id, true); assert.deepEqual((await open()).rights, ['print']);
+  await put(h.id, true); let l = await open(); assert.deepEqual(l.rights, ['print', 'annotate', 'ai']); assert.equal(l.until, clock + DAY); assert.equal(l.offlineUntil, clock + 3_600_000);
+  await call('Ann', 'POST', `docs/${id}/revoke`, { group: 'Sales' }); assert.deepEqual((await open()).rights, ['annotate', 'ai']);
+  await call('Ann', 'POST', `docs/${id}/people`, { name: 'Ben', rights: ['fill'] }); assert.deepEqual((await open()).rights, ['fill']); await call('Ann', 'POST', `docs/${id}/revoke`, { name: 'Ben' }); assert.equal(await open(), 'revoked');
+  const two = await protect([{ group: 'Reviewers', rights: [] }]); assert.equal((await call('Ben', 'POST', `docs/${two}/open`, { device })).status, 200);
+  assert.equal((await call('Root', 'DELETE', `groups/${h.id}`)).status, 200); assert.equal((await call('Ben', 'POST', `docs/${two}/check`, { device })).code, 'no-access');
+  assert.equal((await call('Ann', 'POST', 'docs', { title: 'X', key, people: [{ group: 'Nobody here' }] })).code, 'no-group');
+});
+test('the reader\'s name on the pages is part of what the server signs', async () => {
+  const id = (await call('Ann', 'POST', 'docs', { title: 'Plan', key, watermark: true, people: [{ name: 'Ben' }] })).id, open = async () => JSON.parse((await call('Ben', 'POST', `docs/${id}/open`, { device })).licence).watermark;
+  assert.equal(await open(), true); assert.equal((await call('Ben', 'PATCH', `docs/${id}`, { watermark: false })).status, 403); assert.equal((await call('Ann', 'PATCH', `docs/${id}`, { watermark: false })).status, 200); assert.equal(await open(), false);
+  assert.equal((await call('Ann', 'PATCH', `docs/${id}`, {})).status, 400); assert.equal((await call('Ben', 'POST', `docs/${id}/open`, { device })).status, 200);
+});
 test('a person with access gets the key and their permissions, and it is logged', async () => {
   const id = await protect([{ name: 'ben', rights: ['print'], until: clock + DAY }]);
   const r = await call('Ben', 'POST', `docs/${id}/open`, { device }), l = JSON.parse(r.licence);

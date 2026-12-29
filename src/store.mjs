@@ -11,7 +11,8 @@ const derive = promisify(scrypt);
 const COST = { N: 2 ** 16, r: 8, p: 1, maxmem: 128 * 1024 * 1024 };
 const SESSION_MS = 12 * 60 * 60 * 1000;
 export const ROLES = ['admin', 'author', 'reader'];
-export const RIGHTS = ['print', 'copy', 'edit', 'annotate', 'fill', 'assemble'];
+/* ('ai': an AI assistant may read it for the person) */
+export const RIGHTS = ['print', 'copy', 'edit', 'annotate', 'fill', 'assemble', 'ai'];
 export const MIN_PASSWORD = 10;
 /** The longest a document may be read without asking the server, in hours (30 days). */
 export const MAX_OFFLINE = 720;
@@ -45,10 +46,15 @@ export function openStore(dir, now = () => Date.now()) {
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, title TEXT NOT NULL, owner TEXT NOT NULL REFERENCES users(id), key TEXT NOT NULL, created INTEGER NOT NULL, revoked INTEGER);
     CREATE TABLE IF NOT EXISTS grants (doc TEXT NOT NULL REFERENCES docs(id), user TEXT NOT NULL REFERENCES users(id), rights TEXT NOT NULL, until INTEGER, offline INTEGER NOT NULL DEFAULT 0, revoked INTEGER, PRIMARY KEY (doc, user));
+    CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS members (grp TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, user TEXT NOT NULL REFERENCES users(id), PRIMARY KEY (grp, user));
+    CREATE TABLE IF NOT EXISTS group_grants (doc TEXT NOT NULL REFERENCES docs(id), grp TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, rights TEXT NOT NULL, until INTEGER, offline INTEGER NOT NULL DEFAULT 0, revoked INTEGER, PRIMARY KEY (doc, grp));
     CREATE TABLE IF NOT EXISTS devices (id TEXT NOT NULL, user TEXT NOT NULL REFERENCES users(id), label TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, off INTEGER, PRIMARY KEY (user, id));
     CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, who TEXT, what TEXT NOT NULL, doc TEXT, about TEXT);`);
   const q = s => db.prepare(s);
+  /* (a database made before names could be shown on the pages) */
+  if (!q('PRAGMA table_info(docs)').all().some(c => c.name === 'watermark')) db.exec('ALTER TABLE docs ADD COLUMN watermark INTEGER NOT NULL DEFAULT 0');
   const meta = name => q('SELECT value FROM meta WHERE name = ?').get(name)?.value;
   const setMeta = (name, value) => { q('INSERT INTO meta (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value').run(name, String(value)); };
   q("INSERT OR IGNORE INTO meta (name, value) VALUES ('keys', ?)").run(keys.id);
@@ -80,6 +86,7 @@ export function openStore(dir, now = () => Date.now()) {
     return RIGHTS.filter(x => r.includes(x)).join(' ');
   };
   const person = name => q('SELECT * FROM users WHERE name = ?').get(cleanName(name));
+  const groupOf = name => { const g = q('SELECT * FROM groups WHERE name = ?').get(cleanName(name)); if (!g) throw new Refused(404, 'no-group', `There is no group named ${cleanName(name)}.`); return g; };
   const admins = () => q("SELECT count(*) AS n FROM users WHERE role = 'admin' AND active = 1").get().n;
 
   /** The document, for the one who made it or an admin. To anyone else it does not exist. */
@@ -89,7 +96,14 @@ export function openStore(dir, now = () => Date.now()) {
     return d;
   };
   const together = work => { db.exec('BEGIN IMMEDIATE'); try { const out = work(); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; } };
+  /** Gives a person, or a whole group, access to a document. */
   const setGrant = (doc, p) => {
+    if (p?.group !== undefined) {
+      const g = groupOf(p.group);
+      q('INSERT INTO group_grants (doc, grp, rights, until, offline, revoked) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT (doc, grp) DO UPDATE SET rights = excluded.rights, until = excluded.until, offline = excluded.offline, revoked = NULL')
+        .run(doc, g.id, checkRights(p.rights ?? []), checkUntil(p.until), checkOffline(p.offline));
+      return { name: `group ${g.name}` };
+    }
     const u = person(p?.name);
     if (!u || !u.active) throw new Refused(404, 'no-person', `There is no account named ${cleanName(p?.name)}.`);
     q('INSERT INTO grants (doc, user, rights, until, offline, revoked) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT (doc, user) DO UPDATE SET rights = excluded.rights, until = excluded.until, offline = excluded.offline, revoked = NULL')
@@ -97,7 +111,20 @@ export function openStore(dir, now = () => Date.now()) {
     return u;
   };
   const people = doc => q('SELECT u.name, u.active, g.rights, g.until, g.offline, g.revoked FROM grants g JOIN users u ON u.id = g.user WHERE g.doc = ? ORDER BY u.name').all(doc)
-    .map(g => ({ name: g.name, active: !!g.active, rights: g.rights ? g.rights.split(' ') : [], until: g.until, offline: g.offline, revoked: g.revoked }));
+    .map(g => ({ name: g.name, active: !!g.active, rights: g.rights ? g.rights.split(' ') : [], until: g.until, offline: g.offline, revoked: g.revoked }))
+    .concat(q('SELECT s.name, g.rights, g.until, g.offline, g.revoked, (SELECT count(*) FROM members m WHERE m.grp = s.id) AS members FROM group_grants g JOIN groups s ON s.id = g.grp WHERE g.doc = ? ORDER BY s.name').all(doc)
+      .map(g => ({ group: true, name: g.name, members: g.members, active: true, rights: g.rights ? g.rights.split(' ') : [], until: g.until, offline: g.offline, revoked: g.revoked })));
+  /** What a person has on a document. Access given to them by name comes before their groups', and so does access taken
+   *  away from them. From several groups: every permission of any of them, until the first of them ends (the next check
+   *  works it out again), with the shortest time offline. */
+  const accessOf = (doc, user, at) => {
+    const own = q('SELECT rights, until, offline, revoked FROM grants WHERE doc = ? AND user = ?').get(doc, user);
+    if (own) return own;
+    const all = q('SELECT g.rights, g.until, g.offline, g.revoked FROM group_grants g JOIN members m ON m.grp = g.grp WHERE g.doc = ? AND m.user = ?').all(doc, user), on = all.filter(g => !g.revoked && (g.until === null || g.until > at));
+    if (!on.length) return all.find(g => !g.revoked) ?? all[0];
+    const ends = on.map(g => g.until).filter(u => u !== null);
+    return { rights: RIGHTS.filter(r => on.some(g => g.rights.split(' ').includes(r))).join(' '), until: ends.length ? Math.min(...ends) : null, offline: Math.min(...on.map(g => g.offline)), revoked: null };
+  };
 
   /** The device a document is opened on, kept so a lost one can be shut out. */
   const seen = (me, device) => {
@@ -109,7 +136,7 @@ export function openStore(dir, now = () => Date.now()) {
   };
   /** The one place that decides whether a person may open a document: the licence, or a refusal. */
   const licence = (me, id, device) => {
-    const d = q('SELECT * FROM docs WHERE id = ?').get(String(id)), g = d && q('SELECT * FROM grants WHERE doc = ? AND user = ?').get(d.id, me.id);
+    const d = q('SELECT * FROM docs WHERE id = ?').get(String(id)), g = d && accessOf(d.id, me.id, now());
     const no = (code, message) => { log(me.name, 'refused', d?.id ?? null, code); throw new Refused(403, code, message); };
     const on = seen(me, device), at = now();
     /* (a document that is not there and one not shared with this person read the same) */
@@ -118,7 +145,7 @@ export function openStore(dir, now = () => Date.now()) {
     if (g.until !== null && g.until <= at) no('expired', 'Your access to this document has ended.');
     if (on.off) no('device-off', 'This device was shut out. Ask the person who manages the server.');
     const last = at + g.offline * 3_600_000;
-    return { d, on, licence: { v: 1, doc: d.id, title: d.title, user: me.id, name: me.name, device: on.id, rights: g.rights ? g.rights.split(' ') : [], issued: at, until: g.until, offlineUntil: g.offline ? Math.min(last, g.until ?? last) : null, recheck: RECHECK } };
+    return { d, on, licence: { v: 1, doc: d.id, title: d.title, user: me.id, name: me.name, device: on.id, rights: g.rights ? g.rights.split(' ') : [], issued: at, until: g.until, offlineUntil: g.offline ? Math.min(last, g.until ?? last) : null, recheck: RECHECK, watermark: !!d.watermark } };
   };
 
   return {
@@ -166,7 +193,8 @@ export function openStore(dir, now = () => Date.now()) {
       return s;
     },
     logout(token) { q('DELETE FROM sessions WHERE token = ?').run(sha(token)); },
-    addDoc(me, { title, key, people: list = [] }) {
+    addDoc(me, { title, key, people: list = [], watermark = false }) {
+      if (typeof watermark !== 'boolean') throw bad('On or off is needed.');
       const t = typeof title === 'string' ? title.replace(/\p{Cc}/gu, ' ').trim() : '';
       if (!t || t.length > 200) throw bad('Give the document a title of 1 to 200 letters.');
       const k = typeof key === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(key) ? Buffer.from(key, 'base64') : null;
@@ -174,26 +202,60 @@ export function openStore(dir, now = () => Date.now()) {
       if (!Array.isArray(list) || list.length > 500) throw bad('The list of people is not right.');
       const id = randomUUID();
       together(() => {
-        q('INSERT INTO docs (id, title, owner, key, created) VALUES (?, ?, ?, ?, ?)').run(id, t, me.id, seal(id, k), now());
-        for (const p of [{ name: me.name, rights: RIGHTS }, ...list.filter(p => cleanName(p?.name).toLowerCase() !== me.name.toLowerCase())]) setGrant(id, p);
+        q('INSERT INTO docs (id, title, owner, key, created, watermark) VALUES (?, ?, ?, ?, ?, ?)').run(id, t, me.id, seal(id, k), now(), watermark ? 1 : 0);
+        for (const p of [{ name: me.name, rights: RIGHTS }, ...list.filter(p => p?.group !== undefined || cleanName(p?.name).toLowerCase() !== me.name.toLowerCase())]) setGrant(id, p);
         log(me.name, 'protected', id, t);
       });
       return { id };
     },
-    docs: me => q(`SELECT d.id, d.title, u.name AS owner, d.created, d.revoked FROM docs d JOIN users u ON u.id = d.owner ${me.role === 'admin' ? '' : 'WHERE d.owner = ?'} ORDER BY d.created DESC`)
-      .all(...(me.role === 'admin' ? [] : [me.id])).map(d => ({ ...d, people: people(d.id) })),
+    docs: me => q(`SELECT d.id, d.title, u.name AS owner, d.created, d.revoked, d.watermark FROM docs d JOIN users u ON u.id = d.owner ${me.role === 'admin' ? '' : 'WHERE d.owner = ?'} ORDER BY d.created DESC`)
+      .all(...(me.role === 'admin' ? [] : [me.id])).map(d => ({ ...d, watermark: !!d.watermark, people: people(d.id) })),
     revokeDoc(me, id, revoked) {
       if (typeof revoked !== 'boolean') throw bad('On or off is needed.');
       const d = managed(me, id);
       q('UPDATE docs SET revoked = ? WHERE id = ?').run(revoked ? now() : null, d.id);
       log(me.name, revoked ? 'closed to everyone' : 'opened again', d.id, d.title);
     },
+    setWatermark(me, id, on) {
+      if (typeof on !== 'boolean') throw bad('On or off is needed.');
+      const d = managed(me, id);
+      q('UPDATE docs SET watermark = ? WHERE id = ?').run(on ? 1 : 0, d.id);
+      log(me.name, on ? 'reader\'s name on the pages' : 'no name on the pages', d.id, d.title);
+    },
+    groups: () => q('SELECT id, name FROM groups ORDER BY name').all().map(g => ({ ...g, members: q('SELECT u.name FROM members m JOIN users u ON u.id = m.user WHERE m.grp = ? ORDER BY u.name').all(g.id).map(u => u.name) })),
+    addGroup(me, name) {
+      const n = cleanName(name), id = randomUUID();
+      if (q('SELECT 1 FROM groups WHERE name = ?').get(n)) throw new Refused(409, 'name-taken', 'There is already a group with this name.');
+      q('INSERT INTO groups (id, name, created) VALUES (?, ?, ?)').run(id, n, now());
+      log(me.name, 'group added', null, n);
+      return { id, name: n };
+    },
+    /** Everyone who had access only through it loses that access. */
+    removeGroup(me, id) {
+      const g = q('SELECT * FROM groups WHERE id = ?').get(String(id)); if (!g) throw new Refused(404, 'no-group', 'There is no such group.');
+      q('DELETE FROM groups WHERE id = ?').run(g.id);
+      log(me.name, 'group removed', null, g.name);
+    },
+    member(me, id, { name, on }) {
+      if (typeof on !== 'boolean') throw bad('On or off is needed.');
+      const g = q('SELECT * FROM groups WHERE id = ?').get(String(id)), u = person(name);
+      if (!g) throw new Refused(404, 'no-group', 'There is no such group.');
+      if (!u) throw new Refused(404, 'no-person', `There is no account named ${cleanName(name)}.`);
+      if (on) q('INSERT OR IGNORE INTO members (grp, user) VALUES (?, ?)').run(g.id, u.id); else q('DELETE FROM members WHERE grp = ? AND user = ?').run(g.id, u.id);
+      log(me.name, on ? 'put in a group' : 'taken out of a group', null, `${u.name}: ${g.name}`);
+    },
     grant(me, id, p) {
       const d = managed(me, id);
       together(() => { const u = setGrant(d.id, p); log(me.name, 'access given', d.id, `${u.name}: ${['read', ...(p.rights ?? [])].join(', ')}${p.until ? `, until ${new Date(p.until).toISOString().slice(0, 10)}` : ''}`); });
     },
-    revoke(me, id, name) {
-      const d = managed(me, id), u = person(name);
+    revoke(me, id, { name, group }) {
+      const d = managed(me, id);
+      if (group !== undefined) {
+        const g = groupOf(group);
+        if (!q('UPDATE group_grants SET revoked = ? WHERE doc = ? AND grp = ? AND revoked IS NULL').run(now(), d.id, g.id).changes) throw new Refused(404, 'no-group', 'This group has no access to take away.');
+        log(me.name, 'access taken away', d.id, `group ${g.name}`); return;
+      }
+      const u = person(name);
       const done = u && q('UPDATE grants SET revoked = ? WHERE doc = ? AND user = ? AND revoked IS NULL').run(now(), d.id, u.id).changes;
       if (!done) throw new Refused(404, 'no-person', 'This person has no access to take away.');
       log(me.name, 'access taken away', d.id, u.name);
