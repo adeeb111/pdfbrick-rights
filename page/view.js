@@ -2,15 +2,16 @@
    opened on their own device and never goes to the server, which gives only the key, after asking who they are. Pages are
    drawn as pictures: there is no copying, printing or saving here. (Like any screen, it can still be photographed.) */
 import { sealedIn, unseal } from '/sealed.js';
+import { saidInAddress } from '/said.js';
 const $ = s => document.querySelector(s), main = $('main');
-let token = sessionStorage.getItem('rights'), open = null, zoom = 1, pdfium = null;
+let token = sessionStorage.getItem('rights'), open = null, turn = 0, zoom = 1, pdfium = null;
 
 function el(tag, props = {}, ...kids) { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) { if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e) e[k] = v; else e.setAttribute(k, v); } e.append(...kids); return e; }
 const say = (text, bad = false) => { const s = $('#said'); s.textContent = text; s.className = bad ? 'bad' : ''; s.hidden = !text; };
 class Refused extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code; } }
 async function api(path, body) {
   let r;
-  try { r = await fetch(`/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) }, body: JSON.stringify(body ?? {}) }); }
+  try { r = await fetch(`/api/${path}`, { method: 'POST', signal: AbortSignal.timeout(15_000), headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) }, body: JSON.stringify(body ?? {}) }); }
   catch { throw new Refused(0, 'unreachable', 'The server does not answer.'); }
   const v = await r.json().catch(() => ({}));
   if (!r.ok) throw new Refused(r.status, v.code ?? 'server', v.message ?? 'The server had a problem.');
@@ -41,6 +42,8 @@ function closeDoc(why = '') {
 }
 
 async function read(file) {
+  /* (signing out, or another file, while this one is on its way: it is not shown any more) */
+  const mine = ++turn;
   say('Opening…');
   try {
     const s = sealedIn(new Uint8Array(await file.arrayBuffer()));
@@ -48,7 +51,9 @@ async function read(file) {
     if (s.header.server !== location.origin) return say(`This document belongs to another server: ${s.header.server}. Open that address if you know it.`, true);
     if (!crypto.subtle) return say('This page needs https to open documents.', true);
     const r = await api(`docs/${s.header.doc}/open`, { device: device() }), l = JSON.parse(r.licence), p = await engine();
+    if (mine !== turn) return;
     let plain; try { plain = await unseal(s, r.key); } catch { return say('The file was changed or is damaged, so it was not opened.', true); }
+    if (mine !== turn) { plain.fill(0); return; }
     const start = p.pdfium.wasmExports.malloc(plain.length), end = start + plain.length;
     p.pdfium.HEAPU8.set(plain, start); plain.fill(0);
     const doc = p.FPDF_LoadMemDocument(start, end - start, '');
@@ -56,7 +61,7 @@ async function read(file) {
     const info = p.PDFiumExt_OpenFormFillInfo(), form = p.PDFiumExt_InitFormFillEnvironment(doc, info);
     open = { p, doc, form, info, at: { start, end }, l, id: l.doc, skew: l.issued - Date.now(), lastYes: Date.now(), eye: null, timer: 0 };
     zoom = 1; say(''); show(); next();
-  } catch (e) { if (e.status === 401) signedOut(); say(e instanceof Refused ? e.message : 'The document could not be opened.', true); }
+  } catch (e) { if (mine !== turn) return; if (e.status === 401) signedOut(); say(e instanceof Refused ? e.message : 'The document could not be opened.', true); }
 }
 
 /* ---- asking again while it is open, as PDFBrick does */
@@ -116,7 +121,7 @@ function mark(g, w, h, name) {
 }
 
 /* ---- signing in and choosing the file */
-const signedOut = () => { token = null; sessionStorage.removeItem('rights'); signIn(); };
+const signedOut = () => { turn++; token = null; sessionStorage.removeItem('rights'); signIn(); };
 function signIn() {
   $('header').hidden = true; main.className = '';
   main.replaceChildren(el('form', { className: 'card signin', onsubmit: async e => {
@@ -134,8 +139,10 @@ for (const t of ['dragover', 'drop', 'dragleave']) document.addEventListener(t, 
 const resize = by => { if (!open) return; const y = scrollY / document.body.scrollHeight; zoom = Math.min(3, Math.max(.5, zoom * by)); show(); scrollTo(0, y * document.body.scrollHeight); };
 $('#less').addEventListener('click', () => resize(1 / 1.25)); $('#more').addEventListener('click', () => resize(1.25));
 $('#close').addEventListener('click', () => { say(''); closeDoc(); });
-$('#out').addEventListener('click', async () => { if (open) closeDoc(); await api('logout').catch(() => {}); say(''); signedOut(); });
+$('#out').addEventListener('click', async () => { if (open) closeDoc(); const over = api('logout').catch(() => {}); signedOut(); say(''); await over; });
 const ticket = /^#ticket=([\w-]{43})$/.exec(location.hash)?.[1];
-if (ticket) { history.replaceState(null, '', '/view'); try { token = (await api('sso/finish', { ticket })).token; sessionStorage.setItem('rights', token); } catch (x) { say(x.message, true); } }
-const company = (await fetch('/api/about').then(r => r.json()).catch(() => ({}))).sso;
+const company = (await fetch('/api/about').then(r => r.json()).catch(() => ({}))).sso, said = saidInAddress();
+if (ticket || said) history.replaceState(null, '', '/view');
+if (said) say(said, true);
+if (ticket) { try { token = (await api('sso/finish', { ticket })).token; sessionStorage.setItem('rights', token); } catch (x) { say(x.message, true); } }
 if (token) choose(); else signIn();

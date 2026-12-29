@@ -31,10 +31,10 @@ before(async () => {
 });
 after(() => { for (const s of [server, provider]) { s.closeAllConnections(); s.close(); } store.close(); rmSync(dir, { recursive: true, force: true }); });
 
-const post = async (path, body, token) => { const r = await fetch(`${base}/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) }, body: JSON.stringify(body ?? {}) }); return { status: r.status, ...(await r.json()) }; };
+const post = async (path, body, token) => { const r = await fetch(`${base}/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(go.jar && { Cookie: go.jar }), ...(token && { Authorization: `Bearer ${token}` }) }, body: JSON.stringify(body ?? {}) }); return { status: r.status, ...(await r.json()) }; };
 async function go(path = '/sso/start', { cookie, state } = {}) {
   const a = await fetch(base + path, { redirect: 'manual' }); if (!a.headers.get('location').startsWith(issuer)) return a.headers.get('location');
-  asked = new URL(a.headers.get('location')).searchParams;
+  asked = new URL(a.headers.get('location')).searchParams; go.jar = a.headers.get('set-cookie').split(';')[0];
   const url = `${base}/sso/back?code=c&state=${state ?? asked.get('state')}`, r = await fetch(url, { redirect: 'manual', headers: { Cookie: cookie ?? a.headers.get('set-cookie').split(';')[0] } }); go.again = () => fetch(url, { redirect: 'manual', headers: { Cookie: a.headers.get('set-cookie').split(';')[0] } }); return r.headers.get('location');
 }
 const ticket = l => /#ticket=(.+)$/.exec(l)?.[1];
@@ -42,6 +42,7 @@ const ticket = l => /#ticket=(.+)$/.exec(l)?.[1];
 test('a first visit makes a reader with no access; the next one is the same account; the ticket works once', async () => {
   const l = await go('/sso/start?to=view'); assert.match(l, /^\/view#ticket=/); const s = await post('sso/finish', { ticket: ticket(l) }); assert.equal(s.name, 'Dana'); assert.equal(s.role, 'reader');
   assert.equal((await post('sso/finish', { ticket: ticket(l) })).status, 401); assert.equal((await go.again()).headers.get('location'), '/?said=sso-failed');
+  assert.equal((await fetch(`${base}/sso/start?to=view&join=used`, { redirect: 'manual' })).headers.get('location'), '/view?said=join-over');
   who = { ...who, preferred_username: 'Dana Renamed' }; assert.equal((await post('sso/finish', { ticket: ticket(await go()) })).name, 'Dana'); assert.equal(store.users().filter(u => u.company).length, 1);
   assert.equal((await post('login', { name: 'Dana', password: '' })).code, 'wrong-password');
 });
@@ -70,4 +71,25 @@ test('new keys at the provider are taken up; settings that would let anyone in a
   const ok = { RIGHTS_SSO_ISSUER: 'https://login.example/tenant/v2.0', RIGHTS_SSO_CLIENT: 'x', RIGHTS_URL: 'https://rights.example' }; assert.equal(ssoSettings({}), null); assert.equal(ssoSettings(ok).origin, 'https://rights.example');
   for (const bad of [{ RIGHTS_SSO_ISSUER: 'https://login.example/common/v2.0' }, { RIGHTS_SSO_ISSUER: 'http://login.example' }, { RIGHTS_SSO_CLIENT: '' }, { RIGHTS_URL: undefined }, { RIGHTS_URL: 'http://rights.example' }, { RIGHTS_SSO_NEW: 'admin' }]) assert.throws(() => ssoSettings({ ...ok, ...bad }));
   const closed = sso(store, { ...ssoSettings(ok), grow: false }, now); assert.ok(closed); await assert.rejects(store.ssoUser('x y', 'New', false), /no account/);
+});
+test('a ticket sent to someone else is of no use', async () => {
+  who = { sub: 'person-1', preferred_username: 'Dana' }; const k = ticket(await go()), jar = go.jar;
+  go.jar = ''; assert.equal((await post('sso/finish', { ticket: k })).status, 401); go.jar = `rights-sso=${'A'.repeat(43)}`; assert.equal((await post('sso/finish', { ticket: k })).status, 401); go.jar = jar; assert.equal((await post('sso/finish', { ticket: k })).name, 'Dana');
+});
+test('an account that is there moves to the company sign-in only by the link an admin made for it, once', async () => {
+  const me = { name: 'Root' }; const lee = await store.addUser('Root', { name: 'Lee', password: 'test-only-password', role: 'author' }); who = { sub: 'person-lee', preferred_username: 'Lee' }; assert.equal(await go(), '/?said=name-taken');
+  const root = (await post('login', { name: 'Root', password: 'test-only-password' })).token, dana = (await post('sso/finish', { ticket: ticket(await (who = { sub: 'person-1' }, go())) })).token;
+  assert.equal((await post(`users/${lee.id}/company`, {}, dana)).status, 403); const { url } = await post(`users/${lee.id}/company`, {}, root), path = url.slice(new URL(url).origin.length);
+  who = { sub: 'person-1' }; assert.equal(await go(path), '/?said=joined-elsewhere');
+  who = { sub: 'person-lee', preferred_username: 'Lee' }; const s = await post('sso/finish', { ticket: ticket(await go(path)) }); assert.deepEqual([s.name, s.role], ['Lee', 'author']);
+  assert.equal(await go(path), '/?said=join-over'); assert.match(await go(), /ticket=/); assert.equal((await post('login', { name: 'Lee', password: 'test-only-password' })).code, 'wrong-password'); assert.throws(() => store.joinCode(me, lee.id), /already/);
+});
+test('a company name that is long, empty or has hidden letters still gives a usable one; none at all is said', async () => {
+  const named = async (sub, c) => { who = { sub, ...c }; const l = await go('/sso/start?to=view'); return ticket(l) ? (await post('sso/finish', { ticket: ticket(l) })).name : l; };
+  assert.equal(await named('n1', { preferred_username: '', name: 'Kim Example' }), 'Kim Example'); assert.equal(await named('n2', { preferred_username: 'k'.repeat(90) }), 'k'.repeat(80)); assert.equal(await named('n3', { preferred_username: 'Jo\u200b\u3164' }), 'Jo');
+  assert.equal(await named('n4', { preferred_username: 'this computer' }), '/view?said=no-name'); assert.equal(await named('n5', { preferred_username: '\u200b' }), '/view?said=no-name'); assert.equal(await named('n6', { preferred_username: 'Root\u3164' }), '/view?said=name-taken');
+});
+test('someone who starts thousands of sign-ins keeps nobody else out', async () => {
+  const c = sso(store, ssoSettings({ RIGHTS_SSO_ISSUER: issuer, RIGHTS_SSO_CLIENT: 'rights', RIGHTS_URL: base }), now), a = c.app('Desk', 'x'); for (let i = 0; i < 5000; i++) c.app('flood', 'y');
+  assert.deepEqual(c.wait(a.id, a.ask), { waiting: true });
 });

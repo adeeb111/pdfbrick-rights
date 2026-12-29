@@ -1,4 +1,5 @@
 /* The admin page. Every name and title is put in as text, never as HTML. The session lives in this tab only. */
+import { saidInAddress } from '/said.js';
 const RIGHTS = [['print', 'Print'], ['copy', 'Copy text'], ['edit', 'Edit'], ['annotate', 'Comment'], ['fill', 'Fill in forms'], ['assemble', 'Move pages'], ['ai', 'AI assistants']];
 const NAMES = Object.fromEntries(RIGHTS), ROLES = [['reader', 'Reader: opens documents'], ['author', 'Author: protects documents too'], ['admin', 'Admin: manages everything']];
 const $ = s => document.querySelector(s), main = $('main');
@@ -21,8 +22,18 @@ async function api(method, path, body) {
   try { r = await fetch(`/api/${path}`, { method, headers: { ...(token && { Authorization: `Bearer ${token}` }), ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) }); }
   catch { throw new Error('The server does not answer.'); }
   const v = await r.json().catch(() => ({}));
-  if (!r.ok) { if (r.status === 401 && token) { signedOut(); } throw new Error(v.message ?? 'The server had a problem.'); }
+  if (!r.ok) { if (r.status === 401 && token && !path.startsWith('sso/')) { signedOut(); } throw new Error(v.message ?? 'The server had a problem.'); }
   return v;
+}
+/** The form for giving access starts from what that person or group has now, so nothing they had is lost unseen. */
+function prefill(form, d) {
+  const f = form.elements, group = f.to?.value ?? '', name = (group || f.name.value).trim().toLowerCase(), has = d.people.find(p => !!p.group === !!group && !p.revoked && p.name.toLowerCase() === name);
+  if (!has && !form.dataset.filled) return;
+  for (const b of form.querySelectorAll('[name=rights]')) b.checked = !!has?.rights.includes(b.value);
+  const u = has?.until && new Date(has.until), two = n => String(n).padStart(2, '0');
+  f.until.value = u ? `${u.getFullYear()}-${two(u.getMonth() + 1)}-${two(u.getDate())}` : '';
+  if (has?.offline && !OFFLINE.some(([n]) => n === has.offline)) f.offline.append(el('option', { value: has.offline }, offline(has.offline)));
+  f.offline.value = String(has?.offline ?? 0); form.dataset.filled = has ? '1' : '';
 }
 /** Runs an action with its button off, says how it went, and shows the page again. */
 const act = (work, done) => async e => {
@@ -56,12 +67,12 @@ const PAGES = {
         el('button', { onclick: act(async () => { if (!d.revoked && !confirm(`Close "${d.title}" to everyone?`)) return false; await api('PATCH', `docs/${d.id}`, { revoked: !d.revoked }); }, d.revoked ? 'Open again.' : 'Closed to everyone.') }, d.revoked ? 'Open again' : 'Close to everyone'),
         el('button', { onclick: act(() => api('PATCH', `docs/${d.id}`, { watermark: !d.watermark }), d.watermark ? 'No name on the pages.' : 'Each reader sees their own name across the pages.') }, d.watermark ? 'Name on pages: on' : 'Name on pages: off'),
         el('button', { onclick: () => history(d) }, 'History'),
-        me.role === 'admin' ? el('button', { onclick: act(async () => { const n = prompt(`Hand "${d.title}" over to which author?`); if (!n) return false; await api('POST', `docs/${d.id}/owner`, { name: n }); }, 'Handed over.') }, 'Hand over') : null),
+        me.role === 'admin' ? el('button', { onclick: act(async () => { const n = prompt(`Hand "${d.title}" over to which author?`); if (!n) return false; await api('POST', `docs/${d.id}/owner`, { name: n }); }, `Handed over. ${d.owner} can still open it: take that away below if it should end.`) }, 'Hand over') : null),
       table(['Person', 'May', 'Access', ''], d.people.map(p => [p.group ? `${p.name} (group of ${p.members})` : p.name, ['Read', ...p.rights.map(r => NAMES[r])].join(', '), [status(p), !p.revoked && offline(p.offline)].filter(Boolean).join('. '),
         p.revoked ? '' : el('button', { onclick: act(() => api('POST', `docs/${d.id}/revoke`, p.group ? { group: p.name } : { name: p.name }), `${p.name} can no longer open it.`) }, 'Take away')])),
       el('form', { className: 'row', onsubmit: act(f => api('POST', `docs/${d.id}/people`, { ...(f.get('to') ? { group: f.get('to') } : { name: f.get('name') }), rights: f.getAll('rights'), until: endOf(f.get('until')), offline: Number(f.get('offline')) }), 'Access given.') },
-        groups.length ? el('select', { name: 'to', 'aria-label': 'A person or a group', onchange: e => { const n = e.target.form.elements.name; n.hidden = !!e.target.value; n.required = !e.target.value; } }, el('option', { value: '' }, 'A person'), ...groups.map(g => el('option', { value: g.name }, `Group: ${g.name}`))) : null,
-        el('input', { name: 'name', required: true, placeholder: 'Name of the person', 'aria-label': 'Name of the person', className: 'grow' }),
+        groups.length ? el('select', { name: 'to', 'aria-label': 'A person or a group', onchange: e => { const n = e.target.form.elements.name; n.hidden = !!e.target.value; n.required = !e.target.value; prefill(e.target.form, d); } }, el('option', { value: '' }, 'A person'), ...groups.map(g => el('option', { value: g.name }, `Group: ${g.name}`))) : null,
+        el('input', { name: 'name', required: true, placeholder: 'Name of the person', 'aria-label': 'Name of the person', className: 'grow', onchange: e => prefill(e.target.form, d) }),
         ...RIGHTS.map(([v, l]) => el('label', { className: 'tick' }, el('input', { type: 'checkbox', name: 'rights', value: v }), l)),
         el('label', { className: 'tick' }, 'Until', el('input', { type: 'date', name: 'until' })), el('select', { name: 'offline', 'aria-label': 'Reading without the server' }, ...OFFLINE.map(([v, l]) => el('option', { value: v }, l))), el('button', { className: 'go' }, 'Give access'))))];
   },
@@ -75,7 +86,7 @@ const PAGES = {
         el('select', { name: 'role', 'aria-label': 'Role' }, ...ROLES.map(([v, l]) => el('option', { value: v }, l))), el('button', { className: 'go' }, 'Add')),
       el('section', { className: 'card' }, table(['Name', 'Role', 'Account', ''], users.map(u => [u.name,
         el('select', { 'aria-label': `Role of ${u.name}`, onchange: act2(e => api('PATCH', `users/${u.id}`, { role: e.target.value }), 'Role changed.') }, ...ROLES.map(([v]) => el('option', { value: v, selected: v === u.role }, v))), `${u.active ? 'On' : 'Off'}${u.company ? ', company account' : ''}`,
-        el('div', { className: 'row' }, u.company ? null : el('button', { onclick: () => newPassword(u) }, 'New password'), el('button', { onclick: () => devices(u) }, 'Devices'), el('button', { onclick: act(() => api('PATCH', `users/${u.id}`, { active: !u.active }), u.active ? `${u.name} is signed out and cannot sign in.` : `${u.name} can sign in again.`) }, u.active ? 'Turn off' : 'Turn on'))])))];
+        el('div', { className: 'row' }, u.company ? null : el('button', { onclick: () => u.name === me.name ? account() : newPassword(u) }, 'New password'), company && !u.company ? el('button', { onclick: () => joinLink(u) }, 'Company sign-in') : null, el('button', { onclick: () => devices(u) }, 'Devices'), el('button', { onclick: act(() => api('PATCH', `users/${u.id}`, { active: !u.active }), u.active ? `${u.name} is signed out and cannot sign in.` : `${u.name} can sign in again.`) }, u.active ? 'Turn off' : 'Turn on'))])))];
   },
   async groups() {
     const { groups } = await api('GET', 'groups');
@@ -86,11 +97,23 @@ const PAGES = {
         g.members.length ? table(['Person', ''], g.members.map(n => [n, el('button', { onclick: act(() => api('POST', `groups/${g.id}/members`, { name: n, on: false }), `${n} is out of the group.`) }, 'Take out')])) : el('p', { className: 'soft' }, 'Nobody is in it yet.'),
         el('form', { className: 'row', onsubmit: act(f => api('POST', `groups/${g.id}/members`, { name: f.get('name'), on: true }), 'Added to the group.') }, el('input', { name: 'name', required: true, placeholder: 'Name of the person', 'aria-label': 'Name of the person', className: 'grow' }), el('button', { className: 'go' }, 'Put in'))))];
   },
-  async log() { return [el('h1', {}, 'History'), el('section', { className: 'card' }, entries((await api('GET', 'log')).log))]; },
+  async log() { return [el('h1', {}, 'History'), await past('log')]; },
 };
-const entries = l => table(['When', 'Who', 'What', 'About'], l.map(x => [time(x.at), x.who, x.what, [x.title, x.about].filter((v, i, a) => v && a.indexOf(v) === i).join(': ')]));
+const entries = l => table(['When', 'Who', 'What', 'About'], l.map(x => [time(x.at), x.who, x.what, [x.title, x.about?.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/, s => day(Date.parse(s)))].filter((v, i, a) => v && a.indexOf(v) === i).join(': ')]));
+/** A history, newest first, 500 lines at a time. */
+async function past(path, changes = false) {
+  const get = async before => (await api('GET', `${path}?changes=${changes ? 1 : 0}${before ? `&before=${before}` : ''}`)).log;
+  let log = await get(); const card = el('section', { className: 'card' }), list = el('div'), more = el('button', { hidden: log.length < 500, onclick: async () => { more.disabled = true; try { const next = await get(log.at(-1).id); log = next.length ? next : log; list.append(entries(next)); more.hidden = next.length < 500; } catch (x) { say(x.message, true); } finally { more.disabled = false; } } }, 'Older');
+  list.append(entries(log));
+  card.append(el('div', { className: 'row' }, el('button', { onclick: async () => { try { card.replaceWith(await past(path, !changes)); } catch (x) { say(x.message, true); } } }, changes ? 'Show everything' : 'Only changes to access and accounts')), list, more);
+  return card;
+}
+async function joinLink(u) {
+  if (!confirm(`Make a link for ${u.name}? Whoever opens it and signs in with a company account gets this account, and its password stops working.`)) return;
+  try { const { url } = await api('POST', `users/${u.id}/company`, {}); back(`Company sign-in for ${u.name}`, el('section', { className: 'card' }, el('p', {}, `Send this link to ${u.name} only. It works once, for 7 days.`), el('input', { value: url, readOnly: true, 'aria-label': 'The link', className: 'link', onfocus: e => e.target.select() }))); } catch (x) { say(x.message, true); }
+}
 async function history(d) {
-  try { const { log } = await api('GET', `docs/${d.id}/log`); say(''); main.replaceChildren(el('div', { className: 'row' }, el('button', { onclick: () => show() }, 'Back'), el('h1', { className: 'grow' }, d.title)), el('section', { className: 'card' }, entries(log))); }
+  try { const log = await past(`docs/${d.id}/log`); say(''); main.replaceChildren(el('div', { className: 'row' }, el('button', { onclick: () => show() }, 'Back'), el('h1', { className: 'grow' }, d.title)), log); }
   catch (x) { say(x.message, true); }
 }
 const back = (title, ...kids) => { say(''); main.replaceChildren(el('div', { className: 'row' }, el('button', { onclick: () => show() }, 'Back'), el('h1', { className: 'grow' }, title)), ...kids); };
@@ -102,12 +125,12 @@ async function devices(u) {
   const own = u.name === me.name;
   try {
     const { devices: l } = await api('GET', own ? 'devices' : `users/${u.id}/devices`);
-    back(`Devices of ${u.name}`, el('section', { className: 'card' }, l.length ? table(['Device', 'Last used', 'Access', ''], l.map(d => [d.label, time(d.last), d.off ? 'Shut out' : 'On',
+    back(`Devices of ${u.name}`, el('section', { className: 'card' }, el('p', { className: 'soft' }, 'Shutting a device out signs it out. If it is lost, change the password too: someone who knows it could sign in again.'), l.length ? table(['Device', 'Last used', 'Access', ''], l.map(d => [d.label, time(d.last), d.off ? 'Shut out' : 'On',
       el('button', { onclick: async () => { try { await api('POST', 'devices', { user: own ? undefined : u.id, id: d.id, off: !d.off }); await devices(u); } catch (x) { say(x.message, true); } } }, d.off ? 'Let in again' : 'Shut out')])) : 'No device yet.'));
   } catch (x) { say(x.message, true); }
 }
 function account() {
-  back(me.name, el('form', { className: 'card signin', onsubmit: async e => {
+  back(me.name, me.company ? el('p', { className: 'card' }, 'You sign in with your company account.') : el('form', { className: 'card signin', onsubmit: async e => {
     e.preventDefault(); const f = new FormData(e.target);
     try { await api('POST', 'password', { old: f.get('old'), password: f.get('password') }); signedOut(); say('Password changed. Sign in with the new one.'); } catch (x) { say(x.message, true); }
   } }, ...secret('old', 'Old password', 'current-password'), ...secret('password', 'New password, 10 letters or more', 'new-password'), el('button', { className: 'go' }, 'Change password')), el('button', { onclick: () => devices(me) }, 'My devices'));
@@ -127,10 +150,8 @@ document.querySelectorAll('[data-page]').forEach(b => b.addEventListener('click'
 $('#me').addEventListener('click', account);
 $('#out').addEventListener('click', async () => { await api('POST', 'logout').catch(() => {}); signedOut(); say(''); });
 /* (back from the company sign-in: the ticket is used once and taken out of the address) */
-const SAID = { 'sso-failed': 'The company sign-in did not work or took too long. Try again.', 'sso-down': 'The company sign-in does not answer. Try again later.', 'no-account': 'You have no account here. Ask the person who manages the server.', 'name-taken': 'There is already another account with your name. Ask the person who manages the server.', 'account-off': 'Your account is turned off.', busy: 'The server is busy. Try again in a moment.' };
-const ticket = /^#ticket=([\w-]{43})$/.exec(location.hash)?.[1], said = new URLSearchParams(location.search).get('said');
+const ticket = /^#ticket=([\w-]{43})$/.exec(location.hash)?.[1], said = saidInAddress(), company = (await fetch('/api/about').then(r => r.json()).catch(() => ({}))).sso;
 if (ticket || said) window.history.replaceState(null, '', '/');
 if (ticket) try { const v = await api('POST', 'sso/finish', { ticket }); token = v.token; sessionStorage.setItem('rights', token); } catch (x) { say(x.message, true); }
-if (said && Object.hasOwn(SAID, said)) say(SAID[said], true);
-const company = (await fetch('/api/about').then(r => r.json()).catch(() => ({}))).sso;
+if (said) say(said, true);
 if (token) start().catch(x => { if (token) signedOut(); say(x.message, true); }); else signIn();

@@ -6,7 +6,7 @@
 import { constants, createHash, createPublicKey, randomBytes, randomInt, timingSafeEqual, verify } from 'node:crypto';
 import { Refused } from './store.mjs';
 
-const TEN = 600_000, ONE = 60_000, MOST = 2000;
+const TEN = 600_000, ONE = 60_000, MOST = 20_000, EACH = 200;
 const rand = () => randomBytes(32).toString('base64url'), same = (a, b) => { const [x, y] = [a, b].map(v => createHash('sha256').update(String(v)).digest()); return timingSafeEqual(x, y); };
 const failed = (message = 'The company sign-in did not work. Try again.') => new Refused(401, 'sso-failed', message);
 
@@ -25,9 +25,16 @@ export function ssoSettings(env) {
 }
 
 export function sso(store, { issuer, client, secret, name, grow, origin }, now = () => Date.now()) {
-  /** Things that are waited for: each has an end, is used once, and there are never too many. */
+  /** Things that are waited for: each has an end and is used once. One address holds `EACH` at most, and its own oldest makes
+   *  room; when there are too many altogether the oldest goes, so nobody can keep everyone else out by starting many. */
   const waiting = ms => { const m = new Map(); return {
-    put(k, v) { for (const [x, y] of m) if (y.end <= now()) m.delete(x); if (m.size >= MOST) throw new Refused(503, 'busy', 'The server is busy. Try again in a moment.'); m.set(k, { v, end: now() + ms }); },
+    put(k, v, from = null) {
+      let first, n = 0;
+      for (const [x, y] of m) if (y.end <= now()) m.delete(x); else if (from !== null && y.from === from) { first ??= x; n++; }
+      if (n >= EACH) m.delete(first);
+      if (m.size >= MOST) m.delete(m.keys().next().value);
+      m.set(k, { v, from, end: now() + ms });
+    },
     see(k) { const x = m.get(k); return x && x.end > now() ? x.v : undefined; },
     take(k) { const v = this.see(k); m.delete(k); return v; },
   }; };
@@ -67,45 +74,54 @@ export function sso(store, { issuer, client, secret, name, grow, origin }, now =
     return c;
   }
 
+  /** Whether this is the browser that began the sign-in. */
+  const began = (x, cookies) => { const mine = new RegExp(`(?:^|;\\s*)${cookie}=([\\w-]{43})(?:;|$)`).exec(cookies ?? '')?.[1]; return !!mine && same(mine, x.browser); };
+
   return {
     name,
     /** Sends the browser to the provider. `to`: the page to come back to, or the PDFBrick that waits. */
-    async start({ to, app }) {
+    async start({ to, app, join }, from) {
+      if (join !== undefined && !store.joinable(join)) throw new Refused(403, 'join-over', 'This link was used already or is too old. Ask for a new one.');
       if (app !== undefined && !apps.see(app)) throw failed('This sign-in has run out. Start it again in PDFBrick.');
       let p; try { p = await provider(); } catch (e) { console.error('[rights] company sign-in:', e.message); throw new Refused(502, 'sso-down', 'The company sign-in does not answer. Try again later.'); }
       const state = rand(), nonce = rand(), proof = rand(), browser = rand();
-      trips.put(state, { nonce, proof, browser, app, to: to === 'view' ? '/view' : '/' });
+      trips.put(state, { nonce, proof, browser, app, join, to: to === 'view' ? '/view' : '/' }, from);
       const u = new URL(p.authorization_endpoint);
       for (const [k, v] of Object.entries({ response_type: 'code', client_id: client, redirect_uri: back, scope: 'openid profile', state, nonce, code_challenge: createHash('sha256').update(proof).digest('base64url'), code_challenge_method: 'S256' })) u.searchParams.set(k, v);
       return { location: u.href, cookie: `${cookie}=${browser}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${origin.startsWith('https:') ? '; Secure' : ''}` };
     },
     /** The provider sent the browser back: who it is, as a ticket the page changes for a session. */
     async back(query, cookies) {
-      const trip = trips.take(query.get('state') ?? ''), mine = new RegExp(`(?:^|;\\s*)${cookie}=([\\w-]{43})(?:;|$)`).exec(cookies ?? '')?.[1];
+      const trip = trips.take(query.get('state') ?? '');
+      try { return await this.arrived(trip, query, cookies); } catch (e) { if (e instanceof Refused && trip && !trip.app) e.to = trip.to; throw e; }
+    },
+    async arrived(trip, query, cookies) {
       /* (only the browser that began it can end it, so nobody can be signed in as somebody else by a link) */
-      if (!trip || !mine || !same(mine, trip.browser)) throw failed('This sign-in has run out or began in another browser. Start again.');
+      if (!trip || !began(trip, cookies)) throw failed('This sign-in has run out or began in another browser. Start again.');
       const code = query.get('code'); if (!code) throw failed('The company sign-in was not finished.');
       let c;
       try {
         const p = await provider(), form = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: back, client_id: client, code_verifier: trip.proof, ...(secret && { client_secret: secret }) });
         c = await claims((await get(p.token_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: form })).id_token, trip.nonce, p);
       } catch (e) { console.error('[rights] company sign-in refused:', e.message); throw failed(); }
-      const user = await store.ssoUser(`${issuer} ${c.sub}`, c.preferred_username ?? c.name ?? '', grow), ticket = rand();
-      tickets.put(ticket, { user, app: trip.app });
+      const sub = `${issuer} ${c.sub}`, user = trip.join !== undefined ? store.ssoJoin(sub, trip.join) : await store.ssoUser(sub, [c.preferred_username, c.name], grow), ticket = rand();
+      tickets.put(ticket, { user, app: trip.app, browser: trip.browser });
       return `${trip.app ? '/sso' : trip.to}#ticket=${ticket}`;
     },
-    /** A page changes its ticket for a session. */
-    finish(ticket) { const x = tickets.see(String(ticket)); if (!x || x.app) throw failed('This sign-in has run out. Start again.'); tickets.take(String(ticket)); return store.ssoSession(x.user); },
+    /** The link that joins an account here to the company account of whoever signs in with it. */
+    joinUrl: code => `${origin}/sso/start?join=${code}`,
+    /** A page changes its ticket for a session: only in the browser that signed in, so a ticket sent as a link is of no use. */
+    finish(ticket, cookies) { const x = tickets.see(String(ticket)); if (!x || x.app || !began(x, cookies)) throw failed('This sign-in has run out. Start again.'); tickets.take(String(ticket)); return store.ssoSession(x.user); },
 
     /** PDFBrick asks to sign in: a secret it keeps, the address to open, and the code the person compares. */
-    app(label) {
+    app(label, from) {
       const L = '23456789ABCDEFGHJKMNPQRSTUVWXYZ', id = rand(), ask = rand(), code = Array.from({ length: 8 }, () => L[randomInt(L.length)]).join('').replace(/^(.{4})/, '$1-');
-      apps.put(id, { ask, code, label: String(label ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 60) || 'a computer', user: null, off: false });
+      apps.put(id, { ask, code, label: String(label ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 60) || 'a computer', user: null, off: false }, from);
       return { id, ask, code, url: `${origin}/sso/start?app=${id}` };
     },
     /** What the page shows before the person says yes. */
-    asked(ticket) { const x = tickets.see(String(ticket)), a = x?.app && apps.see(x.app); if (!a) throw failed('This sign-in has run out. Start it again in PDFBrick.'); return { code: a.code, label: a.label, name: x.user.name }; },
-    answer(ticket, yes) { this.asked(ticket); const x = tickets.take(String(ticket)), a = apps.see(x.app); if (yes === true) a.user = x.user; else a.off = true; },
+    asked(ticket, cookies) { const x = tickets.see(String(ticket)), a = x?.app && apps.see(x.app); if (!a || !began(x, cookies)) throw failed('This sign-in has run out. Start it again in PDFBrick.'); return { code: a.code, label: a.label, name: x.user.name }; },
+    answer(ticket, yes, cookies) { this.asked(ticket, cookies); const x = tickets.take(String(ticket)), a = apps.see(x.app); if (yes === true) a.user = x.user; else a.off = true; },
     /** PDFBrick asks whether the person has said yes. */
     wait(id, ask) {
       const a = apps.see(String(id)); if (!a || !same(a.ask, ask)) throw failed('This sign-in has run out. Start again.');

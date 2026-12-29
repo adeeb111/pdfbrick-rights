@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { Refused } from './store.mjs';
 
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', wasm: 'application/wasm' };
-const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ['/sso', 'sso.html'], ...['sso.js', 'admin.js', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm'].map(f => [`/${f}`, f])]
+const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ['/sso', 'sso.html'], ...['sso.js', 'admin.js', 'said.js', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm'].map(f => [`/${f}`, f])]
   .map(([path, file]) => [path, { type: TYPES[file.split('.').pop()], body: readFileSync(new URL(`../page/${file}`, import.meta.url)),
     /* (the reader needs WebAssembly, and its engine is large and changes only with the server's version) */
     ...(path === '/view' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } : {}),
@@ -37,79 +37,93 @@ function guard(most, now) {
       if (seen.size > 10_000) for (const [x, v] of seen) if (v.at + WINDOW <= now()) seen.delete(x);
     },
     clear(k) { seen.delete(k); },
+    /** The try was right after all. */
+    back(k) { const s = seen.get(k); if (s && --s.n <= 0) seen.delete(k); },
   };
 }
 
-export function rightsServer(store, { tls, company = null, now = () => Date.now() } = {}) {
+export function rightsServer(store, { tls, company = null, proxy = false, now = () => Date.now() } = {}) {
   const byName = guard(5, now), byAddress = guard(30, now);
   let checking = 0;
+  /** Where a request comes from. Behind a proxy: the address that proxy saw and wrote last. One home or office has a whole IPv6 network, so only its first half counts. */
+  const fromWhere = req => {
+    const a = ((proxy && String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim()) || req.socket.remoteAddress || '').replace(/^::ffff:(?=\d+\.)/i, '').slice(0, 60);
+    if (!a.includes(':')) return a;
+    const [head, tail] = a.split('%')[0].split('::'), h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
+    return (tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t]).slice(0, 4).map(x => (parseInt(x, 16) || 0).toString(16)).join(':');
+  };
   const admin = me => { if (me.role !== 'admin') throw new Refused(403, 'admin-only', 'Only an admin can do this.'); };
   const author = me => { if (me.role === 'reader') throw new Refused(403, 'author-only', 'Your account can open documents, not protect them.'); };
+
+  const part = req => { const s = new URL(req.url, 'http://x').searchParams; return { before: s.has('before') ? Number(s.get('before')) : undefined, changes: s.get('changes') === '1' }; };
 
   async function api(req, path) {
     const is = (method, re) => req.method === method && re.exec(path);
     if (is('GET', /^\/api\/about$/)) return { app: 'pdfbrick-rights', version: 1, signKey: store.signKey(), sso: company?.name ?? null };
     if (company && req.method === 'POST' && path.startsWith('/api/sso/')) {
       const b = await bodyOf(req);
-      if (path === '/api/sso/finish') return company.finish(b.ticket);
-      if (path === '/api/sso/app') return company.app(b.label);
+      if (path === '/api/sso/finish') return company.finish(b.ticket, req.headers.cookie);
+      if (path === '/api/sso/app') return company.app(b.label, fromWhere(req));
       if (path === '/api/sso/wait') return company.wait(b.id, b.ask);
-      if (path === '/api/sso/asked') return company.asked(b.ticket);
-      if (path === '/api/sso/answer') { company.answer(b.ticket, b.yes); return {}; }
+      if (path === '/api/sso/asked') return company.asked(b.ticket, req.headers.cookie);
+      if (path === '/api/sso/answer') { company.answer(b.ticket, b.yes, req.headers.cookie); return {}; }
     }
     if (is('POST', /^\/api\/login$/)) {
-      const { name, password } = await bodyOf(req), from = req.socket.remoteAddress ?? '', who = `${from} ${String(name).normalize('NFKC').trim().toLowerCase().slice(0, 80)}`;
+      const { name, password } = await bodyOf(req), from = fromWhere(req), who = `${from} ${String(name).normalize('NFKC').trim().toLowerCase().slice(0, 80)}`;
       byName.check(who); byAddress.check(from);
       /* (each check takes 64 MB for a moment: only a few at a time) */
       if (checking >= 4) throw new Refused(503, 'busy', 'The server is busy. Try again in a moment.');
       checking++;
       /* (counted before the answer, so many tries sent at once are counted too) */
       byName.miss(who); byAddress.miss(from);
-      try { const got = await store.login(name, password); byName.clear(who); return got; } finally { checking--; }
+      try { const got = await store.login(name, password); byName.clear(who); byAddress.back(from); return got; } finally { checking--; }
     }
-    const token = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization ?? '')?.[1], me = store.session(token);
+    const token = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization ?? '')?.[1], still = () => store.session(token), me = still();
     let m;
+    /* (a request can take its time to arrive: whether the person is still signed in is asked again once it is all here) */
+    const body = async () => { const b = await bodyOf(req); still(); return b; };
     if (is('POST', /^\/api\/logout$/)) { store.logout(token); return {}; }
-    if (is('GET', /^\/api\/me$/)) return { name: me.name, role: me.role };
+    if (is('GET', /^\/api\/me$/)) return { name: me.name, role: me.role, company: !!me.company };
     if (is('GET', /^\/api\/users$/)) { admin(me); return { users: store.users() }; }
-    if (is('POST', /^\/api\/users$/)) { admin(me); return store.addUser(me.name, await bodyOf(req)); }
-    if ((m = is('PATCH', /^\/api\/users\/([\w-]{36})$/))) { admin(me); await store.changeUser(me, m[1], await bodyOf(req)); return {}; }
+    if (is('POST', /^\/api\/users$/)) { admin(me); return store.addUser(me.name, await body(), still); }
+    if ((m = is('PATCH', /^\/api\/users\/([\w-]{36})$/))) { admin(me); await store.changeUser(me, m[1], await body(), still); return {}; }
+    if (company && (m = is('POST', /^\/api\/users\/([\w-]{36})\/company$/))) { admin(me); return { url: company.joinUrl(store.joinCode(me, m[1])) }; }
     if (is('GET', /^\/api\/groups$/)) { author(me); return { groups: store.groups() }; }
-    if (is('POST', /^\/api\/groups$/)) { admin(me); return store.addGroup(me, (await bodyOf(req)).name); }
+    if (is('POST', /^\/api\/groups$/)) { admin(me); return store.addGroup(me, (await body()).name); }
     if ((m = is('DELETE', /^\/api\/groups\/([\w-]{36})$/))) { admin(me); store.removeGroup(me, m[1]); return {}; }
-    if ((m = is('POST', /^\/api\/groups\/([\w-]{36})\/members$/))) { admin(me); store.member(me, m[1], await bodyOf(req)); return {}; }
+    if ((m = is('POST', /^\/api\/groups\/([\w-]{36})\/members$/))) { admin(me); store.member(me, m[1], await body()); return {}; }
     if (is('GET', /^\/api\/docs$/)) { author(me); return { docs: store.docs(me) }; }
-    if (is('POST', /^\/api\/docs$/)) { author(me); return store.addDoc(me, await bodyOf(req)); }
-    if ((m = is('PATCH', /^\/api\/docs\/([\w-]{36})$/))) { author(me); const b = await bodyOf(req); if (b.watermark !== undefined) store.setWatermark(me, m[1], b.watermark); if (b.revoked !== undefined || b.watermark === undefined) store.revokeDoc(me, m[1], b.revoked); return {}; }
-    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/people$/))) { author(me); store.grant(me, m[1], await bodyOf(req)); return {}; }
-    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/revoke$/))) { author(me); store.revoke(me, m[1], await bodyOf(req)); return {}; }
-    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/open$/))) return store.openDoc(me, m[1], (await bodyOf(req)).device);
-    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/check$/))) return store.checkDoc(me, m[1], (await bodyOf(req)).device);
-    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/owner$/))) { store.handOver(me, m[1], (await bodyOf(req)).name); return {}; }
+    if (is('POST', /^\/api\/docs$/)) { author(me); return store.addDoc(me, await body()); }
+    if ((m = is('PATCH', /^\/api\/docs\/([\w-]{36})$/))) { author(me); store.changeDoc(me, m[1], await body()); return {}; }
+    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/people$/))) { author(me); store.grant(me, m[1], await body()); return {}; }
+    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/revoke$/))) { author(me); store.revoke(me, m[1], await body()); return {}; }
+    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/open$/))) return store.openDoc(me, m[1], (await body()).device);
+    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/check$/))) return store.checkDoc(me, m[1], (await body()).device);
+    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/owner$/))) { store.handOver(me, m[1], (await body()).name); return {}; }
     if (is('POST', /^\/api\/password$/)) {
       const who = `own ${me.id}`; byName.check(who); byName.miss(who);
-      await store.changePassword(me, await bodyOf(req)); byName.clear(who); return {};
+      await store.changePassword(me, await body()); byName.clear(who); return {};
     }
     if (is('GET', /^\/api\/devices$/)) return { devices: store.devices(me) };
     if ((m = is('GET', /^\/api\/users\/([\w-]{36})\/devices$/))) { admin(me); return { devices: store.devices(me, m[1]) }; }
-    if (is('POST', /^\/api\/devices$/)) { store.switchDevice(me, await bodyOf(req)); return {}; }
+    if (is('POST', /^\/api\/devices$/)) { store.switchDevice(me, await body()); return {}; }
     if (is('GET', /^\/api\/status$/)) { admin(me); return store.status(); }
-    if ((m = is('GET', /^\/api\/docs\/([\w-]{36})\/log$/))) { author(me); return { log: store.log(me, m[1]) }; }
-    if (is('GET', /^\/api\/log$/)) return { log: store.log(me) };
+    if ((m = is('GET', /^\/api\/docs\/([\w-]{36})\/log$/))) { author(me); return { log: store.log(me, m[1], part(req)) }; }
+    if (is('GET', /^\/api\/log$/)) return { log: store.log(me, undefined, part(req)) };
     throw new Refused(404, 'not-found', 'There is nothing here.');
   }
 
   const answer = async (req, res) => {
     const path = (req.url ?? '/').split('?')[0];
-    const send = (status, type, body, more = {}) => { res.writeHead(status, { ...HEADERS, ...more, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body) }); res.end(req.method === 'HEAD' ? undefined : body); };
+    const send = (status, type, body, more = {}) => { res.writeHead(status, { ...HEADERS, ...(tls && { 'Strict-Transport-Security': 'max-age=31536000' }), ...more, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body) }); res.end(req.method === 'HEAD' ? undefined : body); };
     try {
       if (path.startsWith('/api/')) return send(200, 'application/json', JSON.stringify(await api(req, path)));
       if (company && req.method === 'GET' && (path === '/sso/start' || path === '/sso/back')) {
         const query = new URL(req.url, 'http://x').searchParams, go = (location, cookie) => { res.writeHead(303, { ...HEADERS, Location: location, ...(cookie && { 'Set-Cookie': cookie }) }); res.end(); };
         try {
           if (path === '/sso/back') return go(await company.back(query, req.headers.cookie));
-          const s = await company.start({ to: query.get('to'), app: query.get('app') ?? undefined }); return go(s.location, s.cookie);
-        } catch (e) { if (!(e instanceof Refused)) throw e; return go(`/?said=${encodeURIComponent(e.code)}`); }
+          const s = await company.start({ to: query.get('to'), app: query.get('app') ?? undefined, join: query.get('join') ?? undefined }, fromWhere(req)); return go(s.location, s.cookie);
+        } catch (e) { if (!(e instanceof Refused)) throw e; return go(`${e.to ?? (query.get('to') === 'view' ? '/view' : '/')}?said=${encodeURIComponent(e.code)}`); }
       }
       const page = req.method === 'GET' || req.method === 'HEAD' ? PAGE[path] : undefined;
       if (!page) throw new Refused(404, 'not-found', 'There is nothing here.');

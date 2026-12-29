@@ -26,7 +26,7 @@ For other computers it needs https. Either give it a certificate or put it behin
 | `RIGHTS_CERT`, `RIGHTS_KEY` | Certificate and its key (PEM files) | http, on this computer only |
 | `RIGHTS_BEHIND_PROXY=1` | A proxy in front does https | |
 
-Behind a proxy all sign-ins come from one address, so the limit of 30 wrong passwords in 15 minutes counts for everyone together.
+30 wrong passwords in 15 minutes from one address make that address wait. Behind a proxy, let the proxy set `X-Forwarded-For` to the address it sees (most do); without it everyone counts as one address.
 
 The server uses about 70 MB of memory on a PC, so a small computer such as a Raspberry Pi 5 or an old laptop should do (not yet tried on one).
 
@@ -50,7 +50,9 @@ Works with Microsoft Entra ID, Keycloak and others that speak OpenID Connect. Re
 | `RIGHTS_SSO_NAME` | What the button says after "Sign in with" |
 | `RIGHTS_SSO_NEW=no` | Nobody gets a new account by signing in |
 
-On a first visit a person gets a reader account, which can open nothing until someone gives it access. Someone removed at the company stays signed in here for up to 12 hours: turn their account off here too.
+On a first visit a person gets a reader account, which can open nothing until someone gives it access. Someone who already has an account here with a password keeps it: under People, **Company sign-in** makes a link that joins that account to the company account of the person you send it to. It works once, for 7 days. With `RIGHTS_SSO_NEW=no` this is the only way in.
+
+Someone removed at the company stays signed in here for up to 12 hours: turn their account off here too.
 
 Tested against a stand-in provider only so far, not yet against a real Entra ID or Keycloak.
 
@@ -80,7 +82,8 @@ A restored server is as it was on the day of the backup. Access you took away af
 - For someone reading offline it counts when their offline time ends. Allow 7 days and it can take 7 days.
 - It can't take back what a person already copied, printed or photographed.
 - PDFBrick is open source. A person who may open a document could change the app to ignore "no copying". What the server really controls is who gets the key.
-- An admin can give themselves access to any document. The history shows it.
+- An admin can give themselves access to any document. The history shows it, also under "Only changes to access and accounts".
+- Shutting out a device signs it out. The number it goes by is only what the app says, so someone who knows the password can sign in on it as a new device: change the password too.
 
 ## Tests
 

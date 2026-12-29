@@ -1,9 +1,12 @@
 /* One backup file holds all that is needed to start again on another computer: the database and the server's keys,
    encrypted with a passphrase. Whoever has the file and the passphrase can open every document: keep them apart. */
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+
+/* (rights.db-wal holds the last changes of the old database: beside a restored one it would be read into it) */
+const OURS = /^(rights\.db|keys\.)/;
 import { openStore } from './store.mjs';
 import { writePrivate } from './keys.mjs';
 
@@ -13,7 +16,7 @@ const derive = (pass, salt) => scryptSync(pass.normalize('NFKC'), salt, 32, { N:
 export function backup(dir, to, passphrase, now) {
   if (passphrase.length < MIN) throw new Error(`The passphrase needs ${MIN} letters or more.`);
   if (existsSync(to)) throw new Error('There is already a file with this name.');
-  const store = openStore(dir, now), copy = join(dir, `copy-${randomBytes(6).toString('hex')}.tmp`);
+  const store = openStore(dir, now, { make: false }), copy = join(dir, `copy-${randomBytes(6).toString('hex')}.tmp`);
   try {
     const keys = store.snapshot(copy), db = readFileSync(copy);
     const salt = randomBytes(16), iv = randomBytes(12), c = createCipheriv('aes-256-gcm', derive(passphrase, salt), iv).setAAD(MARK);
@@ -21,13 +24,13 @@ export function backup(dir, to, passphrase, now) {
     const body = Buffer.concat([c.update(size), c.update(head), c.update(db), c.final()]);
     writePrivate(`${to}.part`, Buffer.concat([MARK, salt, iv, c.getAuthTag(), body]), 'wx');
     renameSync(`${to}.part`, to);
-    store.backedUp();
+    store.backedUp(); return { documents: store.count(), folder: resolve(dir) };
   } finally { rmSync(copy, { force: true }); store.close(); }
 }
 
 /** Puts a backup into a folder that holds no server yet, and proves every document key in it can be read. */
 export function restore(from, dir, passphrase, now) {
-  if (existsSync(join(dir, 'rights.db')) || existsSync(join(dir, 'keys.json'))) throw new Error('There is already a server in this folder. Restore into an empty one.');
+  if (existsSync(dir) && readdirSync(dir).some(f => OURS.test(f))) throw new Error(`There is already a server, or files left over from one, in ${resolve(dir)}. Restore into an empty folder.`);
   const b = readFileSync(from), at = MARK.length;
   if (b.length < at + 48 || !b.subarray(0, at).equals(MARK)) throw new Error('This is not a PDFBrick Rights backup.');
   let plain;
@@ -45,6 +48,9 @@ export function restore(from, dir, passphrase, now) {
     try { store.endSessions(); count = store.checkKeys(); } finally { store.close(); }
     mkdirSync(dir, { recursive: true });
     for (const f of ['keys.json', 'rights.db']) renameSync(join(made, f), join(dir, f));
+    /* (read once more where it now stands) */
+    const there = openStore(dir, now, { make: false });
+    try { if (!there.healthy() || there.checkKeys() !== count) throw new Error('The restored server is not right. Do not start it: restore again into another folder.'); } finally { there.close(); }
     return { documents: count, made: statSync(from).mtimeMs };
   } finally { rmSync(made, { recursive: true, force: true }); }
 }

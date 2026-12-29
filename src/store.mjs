@@ -2,8 +2,8 @@
    Document keys are stored encrypted with the master key, which is in a file of its own (keys.mjs). */
 import { DatabaseSync } from 'node:sqlite';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { anyKeys, firstKeys, keysNamed, madeKeys, prepareNext, publicOf, signed } from './keys.mjs';
 
@@ -16,6 +16,8 @@ export const RIGHTS = ['print', 'copy', 'edit', 'annotate', 'fill', 'assemble', 
 export const MIN_PASSWORD = 10;
 /** The longest a document may be read without asking the server, in hours (30 days). */
 export const MAX_OFFLINE = 720;
+/** Devices kept for one account. */
+export const MOST_DEVICES = 50;
 /** How often an open document asks again, in seconds: a taken-away access ends within this time. */
 export const RECHECK = 300;
 
@@ -37,7 +39,14 @@ async function samePassword(password, kept) {
 /* a name nobody has takes as long to refuse as a wrong password */
 const NOBODY = await hashPassword(randomBytes(16).toString('hex'));
 
-export function openStore(dir, now = () => Date.now()) {
+/** Names are the same whatever the case of their letters, in every alphabet (the database itself knows only A to Z). */
+const folded = name => name.normalize('NFKC').trim().toLowerCase();
+/** What the history calls the server itself, and how it writes a group: no account may be named so. */
+const RESERVED = /^(this computer$|group\s)/;
+
+/** `make`: only starting the server and adding its first admin may begin a new one. Any other command in the wrong folder must say so. */
+export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
+  if (!make && !existsSync(join(dir, 'rights.db'))) throw new Error(`There is no server in ${resolve(dir)}. Set RIGHTS_DATA to its data folder.`);
   mkdirSync(dir, { recursive: true });
   let keys = anyKeys(dir) ?? firstKeys(dir);
   const db = new DatabaseSync(join(dir, 'rights.db'));
@@ -57,6 +66,13 @@ export function openStore(dir, now = () => Date.now()) {
   if (!q('PRAGMA table_info(docs)').all().some(c => c.name === 'watermark')) db.exec('ALTER TABLE docs ADD COLUMN watermark INTEGER NOT NULL DEFAULT 0');
   if (!q('PRAGMA table_info(users)').all().some(c => c.name === 'sso')) db.exec('ALTER TABLE users ADD COLUMN sso TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_sso ON users (sso)');
+  if (!q('PRAGMA table_info(sessions)').all().some(c => c.name === 'device')) db.exec('ALTER TABLE sessions ADD COLUMN device TEXT');
+  for (const table of ['users', 'groups']) if (!q(`PRAGMA table_info(${table})`).all().some(c => c.name === 'fold')) {
+    db.exec(`BEGIN IMMEDIATE; ALTER TABLE ${table} ADD COLUMN fold TEXT`);
+    for (const r of q(`SELECT id, name FROM ${table}`).all()) q(`UPDATE ${table} SET fold = ? WHERE id = ?`).run(folded(r.name), r.id);
+    db.exec('COMMIT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS users_fold ON users (fold); CREATE TABLE IF NOT EXISTS joins (code TEXT PRIMARY KEY, user TEXT NOT NULL UNIQUE REFERENCES users(id), expires INTEGER NOT NULL)');
   const meta = name => q('SELECT value FROM meta WHERE name = ?').get(name)?.value;
   const setMeta = (name, value) => { q('INSERT INTO meta (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value').run(name, String(value)); };
   q("INSERT OR IGNORE INTO meta (name, value) VALUES ('keys', ?)").run(keys.id);
@@ -80,15 +96,19 @@ export function openStore(dir, now = () => Date.now()) {
     if (!n || n.length > 80 || /[\p{Cc}\p{Cf}]/u.test(n)) throw bad('Give a name of 1 to 80 letters.');
     return n;
   };
+  /** A name for a new account: also without letters that cannot be seen, and not one the history uses itself. */
+  const newName = name => { const n = cleanName(name); if (/\p{Default_Ignorable_Code_Point}/u.test(n) || RESERVED.test(folded(n))) throw bad('This name cannot be used.'); return n; };
   const checkPassword = p => { if (typeof p !== 'string' || p.length < MIN_PASSWORD || p.length > 200) throw bad(`The password needs ${MIN_PASSWORD} to 200 letters.`); return p; };
-  const checkUntil = u => { if (u === undefined || u === null) return null; if (!Number.isSafeInteger(u) || u <= 0) throw bad('The end date is not a date.'); return u; };
+  const checkUntil = u => { if (u === undefined || u === null) return null; if (!Number.isSafeInteger(u) || u <= 0 || u > 8.64e15) throw bad('The end date is not a date.'); return u; };
   const checkOffline = h => { if (h === undefined || h === null) return 0; if (!Number.isInteger(h) || h < 0 || h > MAX_OFFLINE) throw bad(`Reading without the server can be allowed for 0 to ${MAX_OFFLINE} hours.`); return h; };
   const checkRights = r => {
     if (!Array.isArray(r) || r.some(x => !RIGHTS.includes(x))) throw bad('The permissions are not known.');
     return RIGHTS.filter(x => r.includes(x)).join(' ');
   };
-  const person = name => q('SELECT * FROM users WHERE name = ?').get(cleanName(name));
-  const groupOf = name => { const g = q('SELECT * FROM groups WHERE name = ?').get(cleanName(name)); if (!g) throw new Refused(404, 'no-group', `There is no group named ${cleanName(name)}.`); return g; };
+  /* (the exact name first: an older server could have made two that differ only in the case of an accented letter) */
+  const person = name => { const n = cleanName(name); return q('SELECT * FROM users WHERE fold = ? ORDER BY name = ? COLLATE BINARY DESC').get(folded(n), n); };
+  const again = id => q('SELECT * FROM users WHERE id = ?').get(id);
+  const groupOf = name => { const n = cleanName(name), g = q('SELECT * FROM groups WHERE fold = ? ORDER BY name = ? COLLATE BINARY DESC').get(folded(n), n); if (!g) throw new Refused(404, 'no-group', `There is no group named ${cleanName(name)}.`); return g; };
   const admins = () => q("SELECT count(*) AS n FROM users WHERE role = 'admin' AND active = 1").get().n;
 
   /** The document, for the one who made it or an admin. To anyone else it does not exist. */
@@ -132,7 +152,16 @@ export function openStore(dir, now = () => Date.now()) {
   const seen = (me, device) => {
     const id = device?.id, label = typeof device?.label === 'string' ? device.label.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 80) : '';
     if (typeof id !== 'string' || !/^[\w-]{16,64}$/.test(id)) throw bad('The app did not say which device this is.');
-    if (!q('SELECT 1 FROM devices WHERE user = ? AND id = ?').get(me.id, id) && q('SELECT count(*) AS n FROM devices WHERE user = ?').get(me.id).n >= 50) throw new Refused(403, 'devices', 'This account has too many devices.');
+    /* (a signed-in session belongs to the first device it opens something on: the number is only what the app says, so a
+       lost device that takes a new one has to sign in again) */
+    if (me.session) {
+      const s = q('SELECT device FROM sessions WHERE token = ?').get(me.session);
+      if (s?.device && s.device !== id) { q('DELETE FROM sessions WHERE token = ?').run(me.session); throw new Refused(401, 'sign-in', 'Sign in first.'); }
+      if (s && !s.device) q('UPDATE sessions SET device = ? WHERE token = ?').run(id, me.session);
+    }
+    /* (every private window counts as a device: the one unused for longest makes room, never one that is shut out) */
+    if (!q('SELECT 1 FROM devices WHERE user = ? AND id = ?').get(me.id, id) && q('SELECT count(*) AS n FROM devices WHERE user = ?').get(me.id).n >= MOST_DEVICES
+      && !q('DELETE FROM devices WHERE user = ? AND id = (SELECT id FROM devices WHERE user = ? AND off IS NULL ORDER BY last LIMIT 1)').run(me.id, me.id).changes) { log(me.name, 'refused', null, 'devices'); throw new Refused(403, 'devices', 'This account has too many devices.'); }
     q('INSERT INTO devices (id, user, label, first, last) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user, id) DO UPDATE SET last = excluded.last, label = excluded.label').run(id, me.id, label || 'Computer', now(), now());
     return q('SELECT * FROM devices WHERE user = ? AND id = ?').get(me.id, id);
   };
@@ -160,34 +189,38 @@ export function openStore(dir, now = () => Date.now()) {
 
   return {
     close: () => db.close(),
-    async addUser(by, { name, password, role }) {
-      const n = cleanName(name); checkPassword(password);
+    /** `still`: asked after the password was worked out, which takes a moment: whether the one who asks still may. */
+    async addUser(by, { name, password, role }, still = () => {}) {
+      const n = newName(name); checkPassword(password);
       if (!ROLES.includes(role)) throw bad('The role is not known.');
-      const hash = await hashPassword(password);
+      const hash = await hashPassword(password); still();
       if (person(n)) throw new Refused(409, 'name-taken', 'There is already an account with this name.');
       const id = randomUUID();
-      q('INSERT INTO users (id, name, hash, role, created) VALUES (?, ?, ?, ?, ?)').run(id, n, hash, role, now());
+      q('INSERT INTO users (id, name, fold, hash, role, created) VALUES (?, ?, ?, ?, ?, ?)').run(id, n, folded(n), hash, role, now());
       log(by, 'account added', null, `${n} (${role})`);
       return { id, name: n, role };
     },
     users: () => q('SELECT id, name, role, active, created, sso IS NOT NULL AS company FROM users ORDER BY name').all().map(u => ({ ...u, active: !!u.active, company: !!u.company })),
-    async changeUser(me, id, { active, role, password }) {
-      const u = q('SELECT * FROM users WHERE id = ?').get(String(id));
+    async changeUser(me, id, { active, role, password }, still = () => {}) {
+      let u = again(String(id));
       if (!u) throw new Refused(404, 'not-found', 'There is no such account.');
       if (role !== undefined && !ROLES.includes(role)) throw bad('The role is not known.');
       if (active !== undefined && typeof active !== 'boolean') throw bad('On or off is needed.');
-      if (u.sso && password !== undefined) throw new Refused(409, 'company-account', 'This person signs in with the company account and has no password here.');
-      const hash = password === undefined ? u.hash : await hashPassword(checkPassword(password));
+      const noPassword = () => { if (u.sso && password !== undefined) throw new Refused(409, 'company-account', 'This person signs in with the company account and has no password here.'); };
+      noPassword();
+      const hash = password === undefined ? null : await hashPassword(checkPassword(password)); still();
       together(() => {
+        /* (read again: another change may have been made meanwhile, and must stand) */
+        u = again(u.id); noPassword();
         const on = active ?? !!u.active, as = role ?? u.role;
         if (u.role === 'admin' && u.active && (!on || as !== 'admin') && admins() < 2) throw new Refused(409, 'last-admin', 'This is the last admin. Make someone else an admin first.');
-        q('UPDATE users SET active = ?, role = ?, hash = ? WHERE id = ?').run(on ? 1 : 0, as, hash, u.id);
+        q('UPDATE users SET active = ?, role = ?, hash = ? WHERE id = ?').run(on ? 1 : 0, as, hash ?? u.hash, u.id);
         if (!on || password !== undefined || as !== u.role) q('DELETE FROM sessions WHERE user = ?').run(u.id);
         log(me.name, 'account changed', null, `${u.name}: ${[active !== undefined && (on ? 'on' : 'off'), role && `role ${role}`, password !== undefined && 'new password'].filter(Boolean).join(', ')}`);
       });
     },
     async login(name, password) {
-      const u = typeof name === 'string' && name.trim() && name.length <= 80 ? q('SELECT * FROM users WHERE name = ?').get(name.normalize('NFKC').trim()) : undefined;
+      const u = typeof name === 'string' && name.trim() && name.length <= 80 ? q('SELECT * FROM users WHERE fold = ? ORDER BY name = ? COLLATE BINARY DESC').get(folded(name), name.normalize('NFKC').trim()) : undefined;
       const right = await samePassword(typeof password === 'string' ? password.slice(0, 200) : '', u?.hash ?? NOBODY);
       /* (asked again: the account could have been turned off, or its password changed, while the password was checked) */
       const still = u && q('SELECT active, hash FROM users WHERE id = ?').get(u.id);
@@ -200,21 +233,43 @@ export function openStore(dir, now = () => Date.now()) {
       let u = known();
       if (!u) {
         if (!grow) { log(null, 'sign-in refused', null, 'no account for this company account'); throw new Refused(403, 'no-account', 'You have no account here. Ask the person who manages the server.'); }
-        const name = cleanName(wanted), hash = await hashPassword(randomBytes(32).toString('hex'));
+        /* (the first of the names the company gives that can be used, made short and clean) */
+        const name = [wanted].flat().map(w => { try { return newName(String(w ?? '').normalize('NFKC').replace(/[\p{Cc}\p{Default_Ignorable_Code_Point}]/gu, '').trim().slice(0, 80).toWellFormed().trim()); } catch { return null; } }).find(Boolean);
+        if (!name) { log(null, 'sign-in refused', null, 'the company account has no name that can be used'); throw new Refused(403, 'no-name', 'Your company account has no name that can be used here. Ask the person who manages the server.'); }
+        const hash = await hashPassword(randomBytes(32).toString('hex'));
         u = known();
         /* (never joined to an account that is there already: that could hand it to someone else) */
         if (!u && person(name)) { log(name, 'sign-in refused', null, 'the name is another account\'s'); throw new Refused(409, 'name-taken', 'There is already another account with your name. Ask the person who manages the server.'); }
-        if (!u) { q("INSERT INTO users (id, name, hash, role, created, sso) VALUES (?, ?, ?, 'reader', ?, ?)").run(randomUUID(), name, hash, now(), sso); log(name, 'account added', null, `${name} (reader, company account)`); u = known(); }
+        if (!u) { q("INSERT INTO users (id, name, fold, hash, role, created, sso) VALUES (?, ?, ?, ?, 'reader', ?, ?)").run(randomUUID(), name, folded(name), hash, now(), sso); log(name, 'account added', null, `${name} (reader, company account)`); u = known(); }
       }
       if (!u.active) { log(u.name, 'sign-in refused'); throw new Refused(403, 'account-off', 'Your account is turned off.'); }
       return { id: u.id, name: u.name };
+    },
+    /** A link an admin gives a person, so their account here is from then on opened with the company account. Used once, for 7 days. */
+    joinCode(me, id) {
+      const u = again(String(id)); if (!u) throw new Refused(404, 'not-found', 'There is no such account.');
+      if (u.sso) throw new Refused(409, 'company-account', 'This person signs in with the company account already.');
+      const code = randomBytes(32).toString('base64url');
+      q('INSERT INTO joins (code, user, expires) VALUES (?, ?, ?) ON CONFLICT (user) DO UPDATE SET code = excluded.code, expires = excluded.expires').run(sha(code), u.id, now() + 7 * 86_400_000);
+      log(me.name, 'company sign-in offered', null, u.name); return code;
+    },
+    joinable: code => !!q('SELECT 1 FROM joins WHERE code = ? AND expires > ?').get(sha(String(code)), now()),
+    ssoJoin(sso, code) {
+      return together(() => {
+        const j = q('SELECT user FROM joins WHERE code = ? AND expires > ?').get(sha(String(code)), now()), u = j && again(j.user);
+        if (!u || u.sso) throw new Refused(403, 'join-over', 'This link was used already or is too old. Ask for a new one.');
+        if (!u.active) throw new Refused(403, 'account-off', 'Your account is turned off.');
+        if (q('SELECT 1 FROM users WHERE sso = ?').get(sso)) throw new Refused(409, 'joined-elsewhere', 'Your company account already belongs to another account here. Ask the person who manages the server.');
+        q('DELETE FROM joins WHERE user = ?').run(u.id); q('DELETE FROM sessions WHERE user = ?').run(u.id); q('UPDATE users SET sso = ? WHERE id = ?').run(sso, u.id);
+        log(u.name, 'joined to the company account'); return { id: u.id, name: u.name };
+      });
     },
     ssoSession({ id }) {
       const u = q('SELECT * FROM users WHERE id = ? AND active = 1').get(id); if (!u) throw new Refused(403, 'account-off', 'Your account is turned off.');
       return begin(u, 'signed in with the company account');
     },
     session(token) {
-      const s = token && q('SELECT u.id, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user WHERE s.token = ? AND s.expires > ? AND u.active = 1').get(sha(token), now());
+      const s = token && q('SELECT u.id, u.name, u.role, u.sso IS NOT NULL AS company, s.token AS session FROM sessions s JOIN users u ON u.id = s.user WHERE s.token = ? AND s.expires > ? AND u.active = 1').get(sha(token), now());
       if (!s) throw new Refused(401, 'sign-in', 'Sign in first.');
       return s;
     },
@@ -229,13 +284,15 @@ export function openStore(dir, now = () => Date.now()) {
       const id = randomUUID();
       together(() => {
         q('INSERT INTO docs (id, title, owner, key, created, watermark) VALUES (?, ?, ?, ?, ?, ?)').run(id, t, me.id, seal(id, k), now(), watermark ? 1 : 0);
-        for (const p of [{ name: me.name, rights: RIGHTS }, ...list.filter(p => p?.group !== undefined || cleanName(p?.name).toLowerCase() !== me.name.toLowerCase())]) setGrant(id, p);
+        for (const p of [{ name: me.name, rights: RIGHTS }, ...list.filter(p => p?.group !== undefined || folded(cleanName(p?.name)) !== folded(me.name))]) setGrant(id, p);
         log(me.name, 'protected', id, t);
       });
       return { id };
     },
     docs: me => q(`SELECT d.id, d.title, u.name AS owner, d.created, d.revoked, d.watermark FROM docs d JOIN users u ON u.id = d.owner ${me.role === 'admin' ? '' : 'WHERE d.owner = ?'} ORDER BY d.created DESC`)
       .all(...(me.role === 'admin' ? [] : [me.id])).map(d => ({ ...d, watermark: !!d.watermark, people: people(d.id) })),
+    /** Changes both or, when one of them is not right, neither. */
+    changeDoc(me, id, { watermark, revoked }) { together(() => { if (watermark !== undefined) this.setWatermark(me, id, watermark); if (revoked !== undefined || watermark === undefined) this.revokeDoc(me, id, revoked); }); },
     revokeDoc(me, id, revoked) {
       if (typeof revoked !== 'boolean') throw bad('On or off is needed.');
       const d = managed(me, id);
@@ -251,8 +308,8 @@ export function openStore(dir, now = () => Date.now()) {
     groups: () => q('SELECT id, name FROM groups ORDER BY name').all().map(g => ({ ...g, members: q('SELECT u.name FROM members m JOIN users u ON u.id = m.user WHERE m.grp = ? ORDER BY u.name').all(g.id).map(u => u.name) })),
     addGroup(me, name) {
       const n = cleanName(name), id = randomUUID();
-      if (q('SELECT 1 FROM groups WHERE name = ?').get(n)) throw new Refused(409, 'name-taken', 'There is already a group with this name.');
-      q('INSERT INTO groups (id, name, created) VALUES (?, ?, ?)').run(id, n, now());
+      if (q('SELECT 1 FROM groups WHERE fold = ?').get(folded(n))) throw new Refused(409, 'name-taken', 'There is already a group with this name.');
+      q('INSERT INTO groups (id, name, fold, created) VALUES (?, ?, ?, ?)').run(id, n, folded(n), now());
       log(me.name, 'group added', null, n);
       return { id, name: n };
     },
@@ -272,7 +329,7 @@ export function openStore(dir, now = () => Date.now()) {
     },
     grant(me, id, p) {
       const d = managed(me, id);
-      together(() => { const u = setGrant(d.id, p); log(me.name, 'access given', d.id, `${u.name}: ${['read', ...(p.rights ?? [])].join(', ')}${p.until ? `, until ${new Date(p.until).toISOString().slice(0, 10)}` : ''}`); });
+      together(() => { const u = setGrant(d.id, p); log(me.name, 'access given', d.id, `${u.name}: ${['read', ...(p.rights ?? [])].join(', ')}${p.until ? `, until ${new Date(p.until).toISOString()}` : ''}`); });
     },
     revoke(me, id, { name, group }) {
       const d = managed(me, id);
@@ -302,15 +359,21 @@ export function openStore(dir, now = () => Date.now()) {
       const whose = me.role === 'admin' && user ? String(user) : me.id;
       if (!q('UPDATE devices SET off = ? WHERE user = ? AND id = ?').run(off ? now() : null, whose, String(id)).changes) throw new Refused(404, 'not-found', 'There is no such device.');
       const about = q('SELECT d.label, u.name FROM devices d JOIN users u ON u.id = d.user WHERE d.user = ? AND d.id = ?').get(whose, String(id));
+      /* (signed out there too, and with it every session that has not said its device: it could be the lost one) */
+      if (off) q('DELETE FROM sessions WHERE user = ? AND (device = ? OR device IS NULL) AND token <> ?').run(whose, String(id), me.session ?? '');
       log(me.name, off ? 'device shut out' : 'device let in again', null, `${about.label} of ${about.name}`);
     },
     async changePassword(me, { old, password }) {
-      const u = q('SELECT * FROM users WHERE id = ?').get(me.id);
+      const u = again(me.id);
       checkPassword(password);
       if (u.sso) throw new Refused(409, 'company-account', 'You sign in with the company account and have no password here.');
-      if (!await samePassword(typeof old === 'string' ? old.slice(0, 200) : '', u.hash)) throw new Refused(403, 'wrong-password', 'The old password is wrong.');
+      if (!await samePassword(typeof old === 'string' ? old.slice(0, 200) : '', u.hash)) { log(me.name, 'password change refused'); throw new Refused(403, 'wrong-password', 'The old password is wrong.'); }
       const hash = await hashPassword(password);
-      together(() => { q('UPDATE users SET hash = ? WHERE id = ?').run(hash, u.id); q('DELETE FROM sessions WHERE user = ?').run(u.id); log(me.name, 'own password changed'); });
+      together(() => {
+        /* (only over the password that was checked: one an admin set meanwhile stands) */
+        if (!q('UPDATE users SET hash = ? WHERE id = ? AND hash = ? AND active = 1 AND sso IS NULL').run(hash, u.id, u.hash).changes) throw new Refused(409, 'changed-meanwhile', 'The account was changed meanwhile. Sign in again.');
+        q('DELETE FROM sessions WHERE user = ?').run(u.id); log(me.name, 'own password changed');
+      });
     },
     /** A document passes to another author, for when someone leaves. */
     handOver(me, id, name) {
@@ -322,7 +385,9 @@ export function openStore(dir, now = () => Date.now()) {
     status: () => ({ documents: q('SELECT count(*) AS n FROM docs').get().n, accounts: q('SELECT count(*) AS n FROM users WHERE active = 1').get().n, lastBackup: Number(meta('backup')) || null, keysMade: Number(meta('keys-made')) || null }),
 
     /* ---- recovery: from the server's own command line only (rights.mjs), never over the network */
-    snapshot(to) { q('VACUUM INTO ?').run(to); return current(); },
+    snapshot(to) { const k = current(); q('VACUUM INTO ?').run(to); if (meta('keys') !== k.id) throw new Error('The master key was changed meanwhile. Make the backup again.'); return k; },
+    count: () => q('SELECT count(*) AS n FROM docs').get().n,
+    healthy: () => q('PRAGMA integrity_check').get().integrity_check === 'ok',
     backedUp() { setMeta('backup', now()); log('this computer', 'backup made'); },
     endSessions() { q('DELETE FROM sessions').run(); log('this computer', 'restored from a backup'); },
     /** Reads every document key once; how many there are. */
@@ -343,10 +408,12 @@ export function openStore(dir, now = () => Date.now()) {
       const hash = await hashPassword(checkPassword(password));
       together(() => { q("UPDATE users SET hash = ?, active = 1, role = 'admin', sso = NULL WHERE id = ?").run(hash, u.id); q('DELETE FROM sessions WHERE user = ?').run(u.id); log('this computer', 'admin recovered', null, u.name); });
     },
-    log(me, doc) {
-      if (doc) { const d = managed(me, doc); return q('SELECT at, who, what, about FROM log WHERE doc = ? ORDER BY id DESC LIMIT 500').all(d.id); }
+    /** 500 at a time, from `before` back. `changes`: without what was opened, refused and signed in, so many of those cannot hide who was given access. */
+    log(me, doc, { before, changes } = {}) {
+      const from = Number.isSafeInteger(before) ? before : Number.MAX_SAFE_INTEGER, only = changes ? "AND what NOT IN ('opened', 'refused', 'signed in', 'signed in with the company account', 'sign-in refused', 'password change refused')" : '';
+      if (doc) { const d = managed(me, doc); return q(`SELECT id, at, who, what, about FROM log WHERE doc = ? AND id < ? ${only} ORDER BY id DESC LIMIT 500`).all(d.id, from); }
       if (me.role !== 'admin') throw new Refused(403, 'admin-only', 'Only an admin can do this.');
-      return q('SELECT l.at, l.who, l.what, l.about, d.title FROM log l LEFT JOIN docs d ON d.id = l.doc ORDER BY l.id DESC LIMIT 500').all();
+      return q(`SELECT l.id, l.at, l.who, l.what, l.about, d.title FROM log l LEFT JOIN docs d ON d.id = l.doc WHERE l.id < ? ${only} ORDER BY l.id DESC LIMIT 500`).all(from);
     },
   };
 }

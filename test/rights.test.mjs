@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, renameSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPublicKey, randomBytes, verify } from 'node:crypto';
@@ -42,7 +43,7 @@ test('an offline licence lasts as long as allowed, never past the end date, and 
   assert.equal((await call('Ann', 'POST', `docs/${id}/people`, { name: 'Ben', rights: [], offline: 721 })).status, 400);
 });
 test('a lost device is shut out by its person or an admin; another person cannot', async () => {
-  const id = await protect([{ name: 'Ben', rights: [] }]), open = async d => (await call('Ben', 'POST', `docs/${id}/open`, { device: d })).code ?? 'open', lost = { id: 'lost-device-of-ben-1', label: 'Laptop' };
+  const id = await protect([{ name: 'Ben', rights: [] }]), open = async d => { await signIn('Ben'); return (await call('Ben', 'POST', `docs/${id}/open`, { device: d })).code ?? 'open'; }, lost = { id: 'lost-device-of-ben-1', label: 'Laptop' };
   assert.equal(await open(lost), 'open'); await call('Ben', 'POST', 'devices', { id: lost.id, off: true }); assert.equal(await open(lost), 'device-off'); assert.equal(await open(device), 'open');
   const ben = (await call('Root', 'GET', 'users')).users.find(u => u.name === 'Ben').id;
   assert.equal((await call('Ann', 'POST', 'devices', { user: ben, id: lost.id, off: false })).status, 404); assert.equal(await open(lost), 'device-off');
@@ -169,4 +170,78 @@ test('neither keys, passwords nor sessions stand in the database as they are; lo
   for (const s of [key, PASS, tokens.Ann]) assert.ok(!all.includes(s)); assert.ok(!all.includes(Buffer.from(key, 'base64')));
   const other = mkdtempSync(join(tmpdir(), 'rights-')); openStore(other).close(); rmSync(join(other, 'keys.json'));
   assert.throws(() => openStore(other), /keys\.json is missing/); rmSync(other, { recursive: true, force: true });
+});
+
+/* ---- what the bug hunt of December found */
+const later = ms => new Promise(r => setTimeout(r, ms));
+/** Sends the headers and the start of a request, does `meanwhile`, then sends the rest. */
+const slowly = (who, path, body, meanwhile) => new Promise((done, no) => {
+  const text = JSON.stringify(body), r = request(`${base}/api/${path}`, { method: 'POST', headers: { Authorization: `Bearer ${tokens[who]}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(text) } }, a => { a.resume(); a.on('end', () => done(a.statusCode)); });
+  r.on('error', no); r.write(text[0]); later(150).then(meanwhile).then(() => r.end(text.slice(1)), no);
+});
+const idOf = async name => (await call('Root', 'GET', 'users')).users.find(u => u.name === name).id;
+const everyone = async () => { for (const n of ['Root', 'Ann', 'Ben', 'Cat']) await signIn(n); };
+
+test('a person turned off cannot finish a request that was already on its way', async () => {
+  await everyone(); const id = await protect([{ name: 'Ben', rights: [] }]), ben = await idOf('Ben');
+  assert.equal(await slowly('Ben', `docs/${id}/open`, { device }, () => call('Root', 'PATCH', `users/${ben}`, { active: false })), 401);
+  await call('Root', 'PATCH', `users/${ben}`, { active: true });
+  await call('Root', 'POST', 'users', { name: 'Mal', password: PASS, role: 'admin' }); await signIn('Mal'); const mal = await idOf('Mal');
+  assert.equal(await slowly('Mal', 'users', { name: 'Backdoor', password: PASS, role: 'admin' }, () => call('Root', 'PATCH', `users/${mal}`, { active: false })), 401);
+  /* (and not while its password is being worked out either) */
+  await call('Root', 'PATCH', `users/${mal}`, { active: true }); await signIn('Mal'); const m = store.session(tokens.Mal), adding = store.addUser('Mal', { name: 'Backdoor', password: PASS, role: 'admin' }, () => store.session(tokens.Mal));
+  store.logout(tokens.Mal); await assert.rejects(adding, /Sign in/); assert.ok(m); assert.ok(!store.users().some(u => u.name === 'Backdoor')); await call('Root', 'PATCH', `users/${mal}`, { active: false });
+});
+test('two changes to one account at once both stand', async () => {
+  await everyone(); const root = store.session(tokens.Root), ben = await idOf('Ben');
+  const slow = store.changeUser(root, ben, { password: `${PASS}4` }); await store.changeUser(root, ben, { active: false }); await slow;
+  assert.equal(store.users().find(u => u.id === ben).active, false); await store.changeUser(root, ben, { active: true, password: PASS });
+  await signIn('Ben'); const own = store.changePassword(store.session(tokens.Ben), { old: PASS, password: `${PASS}5` }); await later(20); await store.changeUser(root, ben, { password: `${PASS}6` }).catch(() => {}); await own.catch(() => {});
+  /* (whichever was kept, it is the one that said it worked last) */
+  const works = async p => store.login('Ben', p).then(() => true, () => false); assert.equal(await works(`${PASS}6`), true); assert.equal(await works(`${PASS}5`), false);
+  await store.changeUser(root, ben, { password: PASS }); await signIn('Ben');
+});
+test('right passwords are not counted; behind a proxy each address counts for itself', async () => {
+  for (let i = 0; i < 32; i++) { const r = await call(null, 'POST', 'login', { name: 'Ben', password: PASS }); assert.equal(r.status, 200); }
+  const s = rightsServer(store, { now: () => clock, proxy: true }); await new Promise(r => s.listen(0, '127.0.0.1', r));
+  const from = (a, name, password) => fetch(`http://127.0.0.1:${s.address().port}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': a }, body: JSON.stringify({ name, password }) }).then(r => r.status);
+  for (let i = 0; i < 5; i++) assert.equal(await from('192.0.2.1', 'Ben', 'wrong-password'), 401);
+  assert.equal(await from('192.0.2.2, 192.0.2.1', 'Ben', PASS), 429); assert.equal(await from('192.0.2.2', 'Ben', PASS), 200);
+  for (let i = 0; i < 5; i++) assert.equal(await from(`2001:db8:0:1::${i + 1}`, 'Ben', 'wrong-password'), 401);
+  assert.equal(await from('2001:db8:0:1:ffff::9', 'Ben', PASS), 429); assert.equal(await from('2001:db8:0:2::1', 'Ben', PASS), 200); s.closeAllConnections(); s.close();
+}, { timeout: 60_000 });
+test('a session stays with its device, shutting out signs it out, and an old device makes room for a new one', async () => {
+  await everyone(); const id = await protect([{ name: 'Ben', rights: [] }]), open = d => call('Ben', 'POST', `docs/${id}/open`, { device: { id: d, label: 'x' } });
+  assert.equal((await open('first-device-of-ben-1')).status, 200); const lost = tokens.Ben; assert.equal((await open('second-device-of-ben-')).code, 'sign-in'); assert.equal((await open('first-device-of-ben-1')).status, 401);
+  await signIn('Ben'); await open('first-device-of-ben-1'); const there = tokens.Ben; await signIn('Ben'); assert.notEqual(lost, there);
+  await call('Ben', 'POST', 'devices', { id: 'first-device-of-ben-1', off: true }); assert.throws(() => store.session(there), /Sign in/); assert.equal((await call('Ben', 'GET', 'me')).status, 200);
+  const me = { id: await idOf('Ben'), name: 'Ben', role: 'reader' };
+  for (let i = 0; i < 60; i++) { clock += 1; store.openDoc(me, id, { id: `window-number-${String(i).padStart(4, '0')}` }); }
+  const l = store.devices(me); assert.equal(l.length, 50); assert.ok(l.some(d => d.id === 'first-device-of-ben-1' && d.off)); assert.ok(!l.some(d => d.id === 'window-number-0000'));
+});
+test('many refusals cannot hide who was given access, and older lines can be reached', async () => {
+  await everyone(); const id = await protect(), ben = { id: await idOf('Ben'), name: 'Ben', role: 'reader' }; await call('Root', 'POST', `docs/${id}/people`, { name: 'Root', rights: [], until: Date.UTC(2031, 0, 2, 4, 59) });
+  for (let i = 0; i < 510; i++) try { store.openDoc(ben, id, device); } catch { /* refused, and logged */ }
+  const given = l => l.find(x => x.what === 'access given'), all = (await call('Ann', 'GET', `docs/${id}/log`)).log; assert.equal(all.length, 500); assert.ok(!given(all));
+  assert.match(given((await call('Ann', 'GET', `docs/${id}/log?changes=1`)).log).about, /until 2031-01-02T04:59:00\.000Z/); assert.ok(given((await call('Ann', 'GET', `docs/${id}/log?before=${all.at(-1).id}`)).log));
+});
+test('names are one whatever their case, and none can pass for the server or hide a letter', async () => {
+  await call('Root', 'POST', 'users', { name: 'Éva', password: PASS, role: 'author' }); assert.equal((await call('Root', 'POST', 'users', { name: 'éva', password: PASS, role: 'reader' })).code, 'name-taken'); assert.equal((await call(null, 'POST', 'login', { name: 'éVA', password: PASS })).status, 200);
+  for (const name of ['this computer', 'Group Sales', 'Root\u3164']) assert.equal((await call('Root', 'POST', 'users', { name, password: PASS, role: 'reader' })).status, 400, name);
+  await call('Root', 'POST', 'groups', { name: 'Équipe' }); assert.equal((await call('Root', 'POST', 'groups', { name: 'équipe' })).code, 'name-taken');
+});
+test('a change that is half wrong changes nothing; a date that cannot be is refused', async () => {
+  const id = await protect(); assert.equal((await call('Ann', 'PATCH', `docs/${id}`, { watermark: true, revoked: 'x' })).status, 400); assert.equal((await call('Ann', 'GET', 'docs')).docs.find(d => d.id === id).watermark, false);
+  assert.equal((await call('Ann', 'POST', `docs/${id}/people`, { name: 'Ben', rights: [], until: 9e15 })).status, 400);
+});
+test('a backup is never made of nothing, and never restored beside what is left of an old server', () => {
+  const away = mkdtempSync(join(tmpdir(), 'rights-')), file = join(away, 'b.bak'); assert.throws(() => backup(join(away, 'none'), file, 'a long test passphrase'), /no server in/); assert.deepEqual(readdirSync(away), []);
+  assert.ok(backup(dir, file, 'a long test passphrase', () => clock).documents > 0);
+  for (const f of ['rights.db-wal', 'rights.db-shm', 'keys.next.json']) { const d = join(away, f.replace(/\W/g, '')); mkdirSync(d); writeFileSync(join(d, f), 'x'); assert.throws(() => restore(file, d, 'a long test passphrase'), /left over/); assert.deepEqual(readdirSync(d), [f]); }
+  rmSync(away, { recursive: true, force: true, maxRetries: 3 });
+});
+test('a server made before this version starts, and its people sign in', async () => {
+  const old = mkdtempSync(join(tmpdir(), 'rights-')); let s = openStore(old); await s.addUser('test', { name: 'Zoé', password: PASS, role: 'admin' }); s.close();
+  const { DatabaseSync } = await import('node:sqlite'), db = new DatabaseSync(join(old, 'rights.db')); db.exec('DROP INDEX users_fold; DROP TABLE joins; ALTER TABLE users DROP COLUMN fold; ALTER TABLE groups DROP COLUMN fold; ALTER TABLE sessions DROP COLUMN device'); db.close();
+  s = openStore(old); assert.equal((await s.login('ZOÉ', PASS)).name, 'Zoé'); s.close(); rmSync(old, { recursive: true, force: true, maxRetries: 3 });
 });

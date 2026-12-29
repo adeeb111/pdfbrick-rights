@@ -39,11 +39,11 @@ if (command === 'add-admin') {
 } else if (command) {
   const twice = async () => { const p = await askPassword('Passphrase for the backup (12 letters or more): '); if (process.stdin.isTTY && await askPassword('The same again: ') !== p) throw new Error('The two are not the same.'); return p; };
   const COMMANDS = {
-    'reset-admin': async () => { const store = openStore(RIGHTS_DATA); try { await store.resetPassword(name, await askPassword('New password (10 letters or more): ')); } finally { store.close(); } return `${name} is an admin with a new password.`; },
-    backup: async () => { backup(RIGHTS_DATA, name, await twice()); return `Backup written to ${name}. Keep it and its passphrase in two different places.`; },
+    'reset-admin': async () => { const store = openStore(RIGHTS_DATA, undefined, { make: false }); try { await store.resetPassword(name, await askPassword('New password (10 letters or more): ')); } finally { store.close(); } return `${name} is an admin with a new password.`; },
+    backup: async () => { openStore(RIGHTS_DATA, undefined, { make: false }).close(); const b = backup(RIGHTS_DATA, name, await twice()); return `Backup of ${b.documents} documents from ${b.folder} written to ${name}. Keep it and its passphrase in two different places.`; },
     'check-backup': async () => `This backup works: ${checkBackup(name, await askPassword('Passphrase: ')).documents} documents.`,
     restore: async () => `Restored ${restore(name, RIGHTS_DATA, await askPassword('Passphrase: ')).documents} documents. Access taken away after this backup was made is back: look through the documents before you start the server.`,
-    'new-master-key': async () => { const store = openStore(RIGHTS_DATA); try { return `${store.newMasterKey()} document keys are under a new master key. Older backups still open with their own. Make a new backup now.`; } finally { store.close(); } },
+    'new-master-key': async () => { const store = openStore(RIGHTS_DATA, undefined, { make: false }); try { return `${store.newMasterKey()} document keys are under a new master key. Older backups still open with their own. Make a new backup now.`; } finally { store.close(); } },
   };
   if (!Object.hasOwn(COMMANDS, command) || (!name && command !== 'new-master-key')) stop('Commands: add-admin NAME, reset-admin NAME, backup FILE, check-backup FILE, restore FILE, new-master-key');
   try { console.log(await COMMANDS[command]()); } catch (e) { stop(e.message); }
@@ -53,7 +53,7 @@ else {
   if (!local && !tls && RIGHTS_BEHIND_PROXY !== '1') stop('Passwords and keys would travel unprotected. Set RIGHTS_CERT and RIGHTS_KEY, or RIGHTS_BEHIND_PROXY=1 when a proxy does https.');
   let store; try { store = openStore(RIGHTS_DATA); } catch (e) { stop(e.message); }
   let company = null; try { const s = ssoSettings(process.env); company = s && sso(store, s); } catch (e) { stop(e.message); }
-  const server = rightsServer(store, { tls, company });
+  const server = rightsServer(store, { tls, company, proxy: RIGHTS_BEHIND_PROXY === '1' });
   if (!store.users().length) console.log('There are no accounts yet: node rights.mjs add-admin NAME');
   server.on('error', e => stop(`The server could not start: ${e.message}`));
   server.listen(Number(RIGHTS_PORT), RIGHTS_HOST, () => console.log(`PDFBrick Rights: ${tls ? 'https' : 'http'}://${RIGHTS_HOST}:${RIGHTS_PORT}`));
