@@ -28,6 +28,8 @@ For other computers it needs https. Either give it a certificate or put it behin
 
 Behind a proxy all sign-ins come from one address, so the limit of 30 wrong passwords in 15 minutes counts for everyone together.
 
+The server uses about 70 MB of memory on a PC, so a small computer such as a Raspberry Pi 5 or an old laptop should do (not yet tried on one).
+
 ## Reading without installing anything
 
 People can also open `/view` on the server's address, sign in and choose the file they were sent. It is opened in their browser and not sent to the server. There is no copying, printing or editing there.
