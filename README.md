@@ -1,6 +1,6 @@
 # PDFBrick Rights
 
-A small server you run yourself. It decides who may open a PDF protected with PDFBrick, what they may do with it, and until when.
+A small server you run yourself. It decides who may open a PDF protected with [PDFBrick](https://github.com/adeeb111/PDFBrick), what they may do with it, and until when.
 
 **Experimental.** Nobody outside the project has reviewed its security yet. Don't use it for anything you can't afford to lose or leak.
 
@@ -11,6 +11,8 @@ The document never comes here. PDFBrick encrypts it on your computer. The server
 It needs Node 22.13 or newer and nothing else.
 
 ```
+git clone https://github.com/adeeb111/pdfbrick-rights
+cd pdfbrick-rights
 node rights.mjs add-admin NAME
 node rights.mjs
 ```
