@@ -55,6 +55,8 @@ export function openStore(dir, now = () => Date.now()) {
   const q = s => db.prepare(s);
   /* (a database made before names could be shown on the pages) */
   if (!q('PRAGMA table_info(docs)').all().some(c => c.name === 'watermark')) db.exec('ALTER TABLE docs ADD COLUMN watermark INTEGER NOT NULL DEFAULT 0');
+  if (!q('PRAGMA table_info(users)').all().some(c => c.name === 'sso')) db.exec('ALTER TABLE users ADD COLUMN sso TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_sso ON users (sso)');
   const meta = name => q('SELECT value FROM meta WHERE name = ?').get(name)?.value;
   const setMeta = (name, value) => { q('INSERT INTO meta (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value').run(name, String(value)); };
   q("INSERT OR IGNORE INTO meta (name, value) VALUES ('keys', ?)").run(keys.id);
@@ -148,6 +150,14 @@ export function openStore(dir, now = () => Date.now()) {
     return { d, on, licence: { v: 1, doc: d.id, title: d.title, user: me.id, name: me.name, device: on.id, rights: g.rights ? g.rights.split(' ') : [], issued: at, until: g.until, offlineUntil: g.offline ? Math.min(last, g.until ?? last) : null, recheck: RECHECK, watermark: !!d.watermark } };
   };
 
+  const begin = (u, how) => {
+    const token = randomBytes(32).toString('base64url'), expires = now() + SESSION_MS;
+    q('DELETE FROM sessions WHERE expires <= ?').run(now());
+    q('INSERT INTO sessions (token, user, expires) VALUES (?, ?, ?)').run(sha(token), u.id, expires);
+    log(u.name, how);
+    return { token, expires, name: u.name, role: u.role };
+  };
+
   return {
     close: () => db.close(),
     async addUser(by, { name, password, role }) {
@@ -160,12 +170,13 @@ export function openStore(dir, now = () => Date.now()) {
       log(by, 'account added', null, `${n} (${role})`);
       return { id, name: n, role };
     },
-    users: () => q('SELECT id, name, role, active, created FROM users ORDER BY name').all().map(u => ({ ...u, active: !!u.active })),
+    users: () => q('SELECT id, name, role, active, created, sso IS NOT NULL AS company FROM users ORDER BY name').all().map(u => ({ ...u, active: !!u.active, company: !!u.company })),
     async changeUser(me, id, { active, role, password }) {
       const u = q('SELECT * FROM users WHERE id = ?').get(String(id));
       if (!u) throw new Refused(404, 'not-found', 'There is no such account.');
       if (role !== undefined && !ROLES.includes(role)) throw bad('The role is not known.');
       if (active !== undefined && typeof active !== 'boolean') throw bad('On or off is needed.');
+      if (u.sso && password !== undefined) throw new Refused(409, 'company-account', 'This person signs in with the company account and has no password here.');
       const hash = password === undefined ? u.hash : await hashPassword(checkPassword(password));
       together(() => {
         const on = active ?? !!u.active, as = role ?? u.role;
@@ -180,12 +191,27 @@ export function openStore(dir, now = () => Date.now()) {
       const right = await samePassword(typeof password === 'string' ? password.slice(0, 200) : '', u?.hash ?? NOBODY);
       /* (asked again: the account could have been turned off, or its password changed, while the password was checked) */
       const still = u && q('SELECT active, hash FROM users WHERE id = ?').get(u.id);
-      if (!u || !right || !still?.active || still.hash !== u.hash) { log(u?.name ?? null, 'sign-in refused'); throw new Refused(401, 'wrong-password', 'The name or password is wrong.'); }
-      const token = randomBytes(32).toString('base64url'), expires = now() + SESSION_MS;
-      q('DELETE FROM sessions WHERE expires <= ?').run(now());
-      q('INSERT INTO sessions (token, user, expires) VALUES (?, ?, ?)').run(sha(token), u.id, expires);
-      log(u.name, 'signed in');
-      return { token, expires, name: u.name, role: u.role };
+      if (!u || u.sso || !right || !still?.active || still.hash !== u.hash) { log(u?.name ?? null, 'sign-in refused'); throw new Refused(401, 'wrong-password', 'The name or password is wrong.'); }
+      return begin(u, 'signed in');
+    },
+    /** The account of someone the company sign-in vouches for, made on their first visit: a reader, who can open nothing until given access. */
+    async ssoUser(sso, wanted, grow) {
+      const known = () => q('SELECT * FROM users WHERE sso = ?').get(sso);
+      let u = known();
+      if (!u) {
+        if (!grow) { log(null, 'sign-in refused', null, 'no account for this company account'); throw new Refused(403, 'no-account', 'You have no account here. Ask the person who manages the server.'); }
+        const name = cleanName(wanted), hash = await hashPassword(randomBytes(32).toString('hex'));
+        u = known();
+        /* (never joined to an account that is there already: that could hand it to someone else) */
+        if (!u && person(name)) { log(name, 'sign-in refused', null, 'the name is another account\'s'); throw new Refused(409, 'name-taken', 'There is already another account with your name. Ask the person who manages the server.'); }
+        if (!u) { q("INSERT INTO users (id, name, hash, role, created, sso) VALUES (?, ?, ?, 'reader', ?, ?)").run(randomUUID(), name, hash, now(), sso); log(name, 'account added', null, `${name} (reader, company account)`); u = known(); }
+      }
+      if (!u.active) { log(u.name, 'sign-in refused'); throw new Refused(403, 'account-off', 'Your account is turned off.'); }
+      return { id: u.id, name: u.name };
+    },
+    ssoSession({ id }) {
+      const u = q('SELECT * FROM users WHERE id = ? AND active = 1').get(id); if (!u) throw new Refused(403, 'account-off', 'Your account is turned off.');
+      return begin(u, 'signed in with the company account');
     },
     session(token) {
       const s = token && q('SELECT u.id, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user WHERE s.token = ? AND s.expires > ? AND u.active = 1').get(sha(token), now());
@@ -281,6 +307,7 @@ export function openStore(dir, now = () => Date.now()) {
     async changePassword(me, { old, password }) {
       const u = q('SELECT * FROM users WHERE id = ?').get(me.id);
       checkPassword(password);
+      if (u.sso) throw new Refused(409, 'company-account', 'You sign in with the company account and have no password here.');
       if (!await samePassword(typeof old === 'string' ? old.slice(0, 200) : '', u.hash)) throw new Refused(403, 'wrong-password', 'The old password is wrong.');
       const hash = await hashPassword(password);
       together(() => { q('UPDATE users SET hash = ? WHERE id = ?').run(hash, u.id); q('DELETE FROM sessions WHERE user = ?').run(u.id); log(me.name, 'own password changed'); });
@@ -314,7 +341,7 @@ export function openStore(dir, now = () => Date.now()) {
     async resetPassword(name, password) {
       const u = person(name); if (!u) throw new Error(`There is no account named ${name}.`);
       const hash = await hashPassword(checkPassword(password));
-      together(() => { q("UPDATE users SET hash = ?, active = 1, role = 'admin' WHERE id = ?").run(hash, u.id); q('DELETE FROM sessions WHERE user = ?').run(u.id); log('this computer', 'admin recovered', null, u.name); });
+      together(() => { q("UPDATE users SET hash = ?, active = 1, role = 'admin', sso = NULL WHERE id = ?").run(hash, u.id); q('DELETE FROM sessions WHERE user = ?').run(u.id); log('this computer', 'admin recovered', null, u.name); });
     },
     log(me, doc) {
       if (doc) { const d = managed(me, doc); return q('SELECT at, who, what, about FROM log WHERE doc = ? ORDER BY id DESC LIMIT 500').all(d.id); }

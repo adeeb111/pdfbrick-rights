@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { Refused } from './store.mjs';
 
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', wasm: 'application/wasm' };
-const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ...['admin.js', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm'].map(f => [`/${f}`, f])]
+const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ['/sso', 'sso.html'], ...['sso.js', 'admin.js', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm'].map(f => [`/${f}`, f])]
   .map(([path, file]) => [path, { type: TYPES[file.split('.').pop()], body: readFileSync(new URL(`../page/${file}`, import.meta.url)),
     /* (the reader needs WebAssembly, and its engine is large and changes only with the server's version) */
     ...(path === '/view' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } : {}),
@@ -40,7 +40,7 @@ function guard(most, now) {
   };
 }
 
-export function rightsServer(store, { tls, now = () => Date.now() } = {}) {
+export function rightsServer(store, { tls, company = null, now = () => Date.now() } = {}) {
   const byName = guard(5, now), byAddress = guard(30, now);
   let checking = 0;
   const admin = me => { if (me.role !== 'admin') throw new Refused(403, 'admin-only', 'Only an admin can do this.'); };
@@ -48,7 +48,15 @@ export function rightsServer(store, { tls, now = () => Date.now() } = {}) {
 
   async function api(req, path) {
     const is = (method, re) => req.method === method && re.exec(path);
-    if (is('GET', /^\/api\/about$/)) return { app: 'pdfbrick-rights', version: 1, signKey: store.signKey() };
+    if (is('GET', /^\/api\/about$/)) return { app: 'pdfbrick-rights', version: 1, signKey: store.signKey(), sso: company?.name ?? null };
+    if (company && req.method === 'POST' && path.startsWith('/api/sso/')) {
+      const b = await bodyOf(req);
+      if (path === '/api/sso/finish') return company.finish(b.ticket);
+      if (path === '/api/sso/app') return company.app(b.label);
+      if (path === '/api/sso/wait') return company.wait(b.id, b.ask);
+      if (path === '/api/sso/asked') return company.asked(b.ticket);
+      if (path === '/api/sso/answer') { company.answer(b.ticket, b.yes); return {}; }
+    }
     if (is('POST', /^\/api\/login$/)) {
       const { name, password } = await bodyOf(req), from = req.socket.remoteAddress ?? '', who = `${from} ${String(name).normalize('NFKC').trim().toLowerCase().slice(0, 80)}`;
       byName.check(who); byAddress.check(from);
@@ -96,6 +104,13 @@ export function rightsServer(store, { tls, now = () => Date.now() } = {}) {
     const send = (status, type, body, more = {}) => { res.writeHead(status, { ...HEADERS, ...more, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body) }); res.end(req.method === 'HEAD' ? undefined : body); };
     try {
       if (path.startsWith('/api/')) return send(200, 'application/json', JSON.stringify(await api(req, path)));
+      if (company && req.method === 'GET' && (path === '/sso/start' || path === '/sso/back')) {
+        const query = new URL(req.url, 'http://x').searchParams, go = (location, cookie) => { res.writeHead(303, { ...HEADERS, Location: location, ...(cookie && { 'Set-Cookie': cookie }) }); res.end(); };
+        try {
+          if (path === '/sso/back') return go(await company.back(query, req.headers.cookie));
+          const s = await company.start({ to: query.get('to'), app: query.get('app') ?? undefined }); return go(s.location, s.cookie);
+        } catch (e) { if (!(e instanceof Refused)) throw e; return go(`/?said=${encodeURIComponent(e.code)}`); }
+      }
       const page = req.method === 'GET' || req.method === 'HEAD' ? PAGE[path] : undefined;
       if (!page) throw new Refused(404, 'not-found', 'There is nothing here.');
       const { type, body, ...more } = page;

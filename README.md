@@ -28,6 +28,30 @@ For other computers it needs https. Either give it a certificate or put it behin
 
 Behind a proxy all sign-ins come from one address, so the limit of 30 wrong passwords in 15 minutes counts for everyone together.
 
+## Reading without installing anything
+
+People can also open `/view` on the server's address, sign in and choose the file they were sent. It is opened in their browser and not sent to the server. There is no copying, printing or editing there.
+
+## Groups
+
+Give access to a group and everyone in it has it, for as long as they are in it. Access given to a person by name comes before their groups, and so does access taken away from them.
+
+## Signing in with a company account
+
+Works with Microsoft Entra ID, Keycloak and others that speak OpenID Connect. Register an application there with the redirect address `https://YOUR-ADDRESS/sso/back`, then set:
+
+| Setting | What it is |
+| --- | --- |
+| `RIGHTS_URL` | The address people open, such as `https://rights.example.com` |
+| `RIGHTS_SSO_ISSUER` | Entra ID: `https://login.microsoftonline.com/TENANT-ID/v2.0`. Keycloak: `https://HOST/realms/REALM` |
+| `RIGHTS_SSO_CLIENT`, `RIGHTS_SSO_SECRET` | The application's ID and secret |
+| `RIGHTS_SSO_NAME` | What the button says after "Sign in with" |
+| `RIGHTS_SSO_NEW=no` | Nobody gets a new account by signing in |
+
+On a first visit a person gets a reader account, which can open nothing until someone gives it access. Someone removed at the company stays signed in here for up to 12 hours: turn their account off here too.
+
+Tested against a stand-in provider only so far, not yet against a real Entra ID or Keycloak.
+
 ## Backups: do this first
 
 **If this server is lost without a backup, no protected document can ever be opened again.** That includes yours.

@@ -40,7 +40,7 @@ function signIn() {
     try { const v = await api('POST', 'login', { name: f.get('name'), password: f.get('password') }); token = v.token; sessionStorage.setItem('rights', token); say(''); await start(); }
     catch (x) { say(x.message, true); if (b) b.disabled = false; }
   } }, el('h1', {}, 'PDFBrick Rights'), el('label', { htmlFor: 'n' }, 'Name'), el('input', { id: 'n', name: 'name', required: true, autocomplete: 'username' }),
-  el('label', { htmlFor: 'p' }, 'Password'), el('input', { id: 'p', name: 'password', type: 'password', required: true, autocomplete: 'current-password' }), el('button', { className: 'go' }, 'Sign in')));
+  el('label', { htmlFor: 'p' }, 'Password'), el('input', { id: 'p', name: 'password', type: 'password', required: true, autocomplete: 'current-password' }), el('button', { className: 'go' }, 'Sign in')), company ? el('p', { className: 'signin' }, el('a', { className: 'button', href: '/sso/start' }, `Sign in with ${company}`)) : '');
 }
 
 const table = (heads, rows) => el('div', { className: 'scroll' }, el('table', {}, el('thead', {}, el('tr', {}, ...heads.map(h => el('th', {}, h)))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', {}, c ?? '')))))));
@@ -74,8 +74,8 @@ const PAGES = {
         el('input', { name: 'password', type: 'password', required: true, minLength: 10, placeholder: 'Password, 10 or more', 'aria-label': 'Password, 10 letters or more', className: 'grow', autocomplete: 'new-password' }),
         el('select', { name: 'role', 'aria-label': 'Role' }, ...ROLES.map(([v, l]) => el('option', { value: v }, l))), el('button', { className: 'go' }, 'Add')),
       el('section', { className: 'card' }, table(['Name', 'Role', 'Account', ''], users.map(u => [u.name,
-        el('select', { 'aria-label': `Role of ${u.name}`, onchange: act2(e => api('PATCH', `users/${u.id}`, { role: e.target.value }), 'Role changed.') }, ...ROLES.map(([v]) => el('option', { value: v, selected: v === u.role }, v))), u.active ? 'On' : 'Off',
-        el('div', { className: 'row' }, el('button', { onclick: () => newPassword(u) }, 'New password'), el('button', { onclick: () => devices(u) }, 'Devices'), el('button', { onclick: act(() => api('PATCH', `users/${u.id}`, { active: !u.active }), u.active ? `${u.name} is signed out and cannot sign in.` : `${u.name} can sign in again.`) }, u.active ? 'Turn off' : 'Turn on'))])))];
+        el('select', { 'aria-label': `Role of ${u.name}`, onchange: act2(e => api('PATCH', `users/${u.id}`, { role: e.target.value }), 'Role changed.') }, ...ROLES.map(([v]) => el('option', { value: v, selected: v === u.role }, v))), `${u.active ? 'On' : 'Off'}${u.company ? ', company account' : ''}`,
+        el('div', { className: 'row' }, u.company ? null : el('button', { onclick: () => newPassword(u) }, 'New password'), el('button', { onclick: () => devices(u) }, 'Devices'), el('button', { onclick: act(() => api('PATCH', `users/${u.id}`, { active: !u.active }), u.active ? `${u.name} is signed out and cannot sign in.` : `${u.name} can sign in again.`) }, u.active ? 'Turn off' : 'Turn on'))])))];
   },
   async groups() {
     const { groups } = await api('GET', 'groups');
@@ -126,4 +126,11 @@ async function start() {
 document.querySelectorAll('[data-page]').forEach(b => b.addEventListener('click', () => { page = b.dataset.page; say(''); show().catch(x => say(x.message, true)); }));
 $('#me').addEventListener('click', account);
 $('#out').addEventListener('click', async () => { await api('POST', 'logout').catch(() => {}); signedOut(); say(''); });
+/* (back from the company sign-in: the ticket is used once and taken out of the address) */
+const SAID = { 'sso-failed': 'The company sign-in did not work or took too long. Try again.', 'sso-down': 'The company sign-in does not answer. Try again later.', 'no-account': 'You have no account here. Ask the person who manages the server.', 'name-taken': 'There is already another account with your name. Ask the person who manages the server.', 'account-off': 'Your account is turned off.', busy: 'The server is busy. Try again in a moment.' };
+const ticket = /^#ticket=([\w-]{43})$/.exec(location.hash)?.[1], said = new URLSearchParams(location.search).get('said');
+if (ticket || said) window.history.replaceState(null, '', '/');
+if (ticket) try { const v = await api('POST', 'sso/finish', { ticket }); token = v.token; sessionStorage.setItem('rights', token); } catch (x) { say(x.message, true); }
+if (said && Object.hasOwn(SAID, said)) say(SAID[said], true);
+const company = (await fetch('/api/about').then(r => r.json()).catch(() => ({}))).sso;
 if (token) start().catch(x => { if (token) signedOut(); say(x.message, true); }); else signIn();

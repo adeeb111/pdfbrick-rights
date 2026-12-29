@@ -8,11 +8,14 @@
    node rights.mjs new-master-key      stores every document key under a new master key; make a new backup after
    Settings, as environment variables: RIGHTS_DATA (folder, default ./data), RIGHTS_HOST (default 127.0.0.1),
    RIGHTS_PORT (default 8750), RIGHTS_CERT and RIGHTS_KEY (PEM files for https), RIGHTS_BEHIND_PROXY=1 (https is done by
-   a proxy in front of this server). */
+   a proxy in front of this server).
+   Signing in with a company account (Entra ID, Keycloak): RIGHTS_URL (the address people open), RIGHTS_SSO_ISSUER,
+   RIGHTS_SSO_CLIENT, RIGHTS_SSO_SECRET, RIGHTS_SSO_NAME (what the button says), RIGHTS_SSO_NEW=no (no new accounts). */
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { openStore } from './src/store.mjs';
 import { rightsServer } from './src/server.mjs';
+import { sso, ssoSettings } from './src/sso.mjs';
 import { backup, checkBackup, restore } from './src/backup.mjs';
 
 const { RIGHTS_DATA = 'data', RIGHTS_HOST = '127.0.0.1', RIGHTS_PORT = '8750', RIGHTS_CERT, RIGHTS_KEY, RIGHTS_BEHIND_PROXY } = process.env;
@@ -49,7 +52,8 @@ else {
   const local = ['127.0.0.1', '::1', 'localhost'].includes(RIGHTS_HOST), tls = RIGHTS_CERT && RIGHTS_KEY ? { cert: readFileSync(RIGHTS_CERT), key: readFileSync(RIGHTS_KEY) } : undefined;
   if (!local && !tls && RIGHTS_BEHIND_PROXY !== '1') stop('Passwords and keys would travel unprotected. Set RIGHTS_CERT and RIGHTS_KEY, or RIGHTS_BEHIND_PROXY=1 when a proxy does https.');
   let store; try { store = openStore(RIGHTS_DATA); } catch (e) { stop(e.message); }
-  const server = rightsServer(store, { tls });
+  let company = null; try { const s = ssoSettings(process.env); company = s && sso(store, s); } catch (e) { stop(e.message); }
+  const server = rightsServer(store, { tls, company });
   if (!store.users().length) console.log('There are no accounts yet: node rights.mjs add-admin NAME');
   server.on('error', e => stop(`The server could not start: ${e.message}`));
   server.listen(Number(RIGHTS_PORT), RIGHTS_HOST, () => console.log(`PDFBrick Rights: ${tls ? 'https' : 'http'}://${RIGHTS_HOST}:${RIGHTS_PORT}`));

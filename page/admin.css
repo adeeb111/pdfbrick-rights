@@ -18,6 +18,8 @@ button[aria-current] { border-color: var(--go); color: var(--go); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
 .signin { max-width: 360px; margin: 10vh auto 0; }
 .signin input, .signin button { width: 100%; margin-bottom: 12px; }
+.signin + .signin { margin-top: 14px; }
+.code { font-size: 26px; font-weight: 600; letter-spacing: .08em; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .row > .grow { flex: 1; min-width: 140px; }
 .soft { color: var(--soft); }

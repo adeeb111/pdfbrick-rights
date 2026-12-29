@@ -122,7 +122,7 @@ function signIn() {
   main.replaceChildren(el('form', { className: 'card signin', onsubmit: async e => {
     e.preventDefault(); const f = new FormData(e.target), b = e.submitter; if (b) b.disabled = true;
     try { token = (await api('login', { name: f.get('name'), password: f.get('password') })).token; sessionStorage.setItem('rights', token); say(''); choose(); } catch (x) { say(x.message, true); if (b) b.disabled = false; }
-  } }, el('h1', {}, 'Read a document'), el('label', { htmlFor: 'n' }, 'Name'), el('input', { id: 'n', name: 'name', required: true, autocomplete: 'username' }), el('label', { htmlFor: 'p' }, 'Password'), el('input', { id: 'p', name: 'password', type: 'password', required: true, autocomplete: 'current-password' }), el('button', { className: 'go' }, 'Sign in')));
+  } }, el('h1', {}, 'Read a document'), el('label', { htmlFor: 'n' }, 'Name'), el('input', { id: 'n', name: 'name', required: true, autocomplete: 'username' }), el('label', { htmlFor: 'p' }, 'Password'), el('input', { id: 'p', name: 'password', type: 'password', required: true, autocomplete: 'current-password' }), el('button', { className: 'go' }, 'Sign in')), company ? el('p', { className: 'signin' }, el('a', { className: 'button', href: '/sso/start?to=view' }, `Sign in with ${company}`)) : '');
 }
 function choose() {
   $('header').hidden = false; for (const b of ['less', 'more', 'close']) $(`#${b}`).hidden = true;
@@ -135,4 +135,7 @@ const resize = by => { if (!open) return; const y = scrollY / document.body.scro
 $('#less').addEventListener('click', () => resize(1 / 1.25)); $('#more').addEventListener('click', () => resize(1.25));
 $('#close').addEventListener('click', () => { say(''); closeDoc(); });
 $('#out').addEventListener('click', async () => { if (open) closeDoc(); await api('logout').catch(() => {}); say(''); signedOut(); });
+const ticket = /^#ticket=([\w-]{43})$/.exec(location.hash)?.[1];
+if (ticket) { history.replaceState(null, '', '/view'); try { token = (await api('sso/finish', { ticket })).token; sessionStorage.setItem('rights', token); } catch (x) { say(x.message, true); } }
+const company = (await fetch('/api/about').then(r => r.json()).catch(() => ({}))).sso;
 if (token) choose(); else signIn();
