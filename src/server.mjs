@@ -1,0 +1,104 @@
+/* The web side: JSON under /api, and one admin page. The session goes in the Authorization header, never in a cookie, so
+   another website cannot use it; no page of another site may read an answer either (no CORS headers are sent). */
+import { createServer as plain } from 'node:http';
+import { createServer as secure } from 'node:https';
+import { readFileSync } from 'node:fs';
+import { Refused } from './store.mjs';
+
+const PAGE = Object.fromEntries([['/', 'index.html', 'text/html'], ['/admin.js', 'admin.js', 'text/javascript'], ['/admin.css', 'admin.css', 'text/css']]
+  .map(([path, file, type]) => [path, { type: `${type}; charset=utf-8`, body: readFileSync(new URL(`../page/${file}`, import.meta.url)) }]));
+const HEADERS = {
+  'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+};
+const MAX_BODY = 256 * 1024;
+
+async function bodyOf(req) {
+  if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new Refused(415, 'bad-request', 'JSON is needed.');
+  const parts = []; let n = 0;
+  for await (const c of req) { n += c.length; if (n > MAX_BODY) throw new Refused(413, 'too-big', 'That is too much at once.'); parts.push(c); }
+  let v; try { v = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { throw new Refused(400, 'bad-request', 'That is not JSON.'); }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Refused(400, 'bad-request', 'That is not what this needs.');
+  return v;
+}
+
+/** Wrong passwords slow a caller down: after `most` in 15 minutes, that address has to wait. */
+function guard(most, now) {
+  const seen = new Map(), WINDOW = 15 * 60 * 1000;
+  return {
+    check(k) { const s = seen.get(k); if (s && s.at + WINDOW > now() && s.n >= most) throw new Refused(429, 'wait', 'Too many wrong passwords. Wait 15 minutes and try again.'); },
+    miss(k) {
+      const s = seen.get(k);
+      if (!s || s.at + WINDOW <= now()) seen.set(k, { at: now(), n: 1 }); else s.n++;
+      if (seen.size > 10_000) for (const [x, v] of seen) if (v.at + WINDOW <= now()) seen.delete(x);
+    },
+    clear(k) { seen.delete(k); },
+  };
+}
+
+export function rightsServer(store, { tls, now = () => Date.now() } = {}) {
+  const byName = guard(5, now), byAddress = guard(30, now);
+  let checking = 0;
+  const admin = me => { if (me.role !== 'admin') throw new Refused(403, 'admin-only', 'Only an admin can do this.'); };
+  const author = me => { if (me.role === 'reader') throw new Refused(403, 'author-only', 'Your account can open documents, not protect them.'); };
+
+  async function api(req, path) {
+    const is = (method, re) => req.method === method && re.exec(path);
+    if (is('GET', /^\/api\/about$/)) return { app: 'pdfbrick-rights', version: 1, signKey: store.signKey() };
+    if (is('POST', /^\/api\/login$/)) {
+      const { name, password } = await bodyOf(req), from = req.socket.remoteAddress ?? '', who = `${from} ${String(name).normalize('NFKC').trim().toLowerCase().slice(0, 80)}`;
+      byName.check(who); byAddress.check(from);
+      /* (each check takes 64 MB for a moment: only a few at a time) */
+      if (checking >= 4) throw new Refused(503, 'busy', 'The server is busy. Try again in a moment.');
+      checking++;
+      /* (counted before the answer, so many tries sent at once are counted too) */
+      byName.miss(who); byAddress.miss(from);
+      try { const got = await store.login(name, password); byName.clear(who); return got; } finally { checking--; }
+    }
+    const token = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization ?? '')?.[1], me = store.session(token);
+    let m;
+    if (is('POST', /^\/api\/logout$/)) { store.logout(token); return {}; }
+    if (is('GET', /^\/api\/me$/)) return { name: me.name, role: me.role };
+    if (is('GET', /^\/api\/users$/)) { admin(me); return { users: store.users() }; }
+    if (is('POST', /^\/api\/users$/)) { admin(me); return store.addUser(me.name, await bodyOf(req)); }
+    if ((m = is('PATCH', /^\/api\/users\/([\w-]{36})$/))) { admin(me); await store.changeUser(me, m[1], await bodyOf(req)); return {}; }
+    if (is('GET', /^\/api\/docs$/)) { author(me); return { docs: store.docs(me) }; }
+    if (is('POST', /^\/api\/docs$/)) { author(me); return store.addDoc(me, await bodyOf(req)); }
+    if ((m = is('PATCH', /^\/api\/docs\/([\w-]{36})$/))) { author(me); store.revokeDoc(me, m[1], (await bodyOf(req)).revoked); return {}; }
+    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/people$/))) { author(me); store.grant(me, m[1], await bodyOf(req)); return {}; }
+    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/revoke$/))) { author(me); store.revoke(me, m[1], (await bodyOf(req)).name); return {}; }
+    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/open$/))) return store.openDoc(me, m[1], (await bodyOf(req)).device);
+    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/check$/))) return store.checkDoc(me, m[1], (await bodyOf(req)).device);
+    if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/owner$/))) { store.handOver(me, m[1], (await bodyOf(req)).name); return {}; }
+    if (is('POST', /^\/api\/password$/)) {
+      const who = `own ${me.id}`; byName.check(who); byName.miss(who);
+      await store.changePassword(me, await bodyOf(req)); byName.clear(who); return {};
+    }
+    if (is('GET', /^\/api\/devices$/)) return { devices: store.devices(me) };
+    if ((m = is('GET', /^\/api\/users\/([\w-]{36})\/devices$/))) { admin(me); return { devices: store.devices(me, m[1]) }; }
+    if (is('POST', /^\/api\/devices$/)) { store.switchDevice(me, await bodyOf(req)); return {}; }
+    if (is('GET', /^\/api\/status$/)) { admin(me); return store.status(); }
+    if ((m = is('GET', /^\/api\/docs\/([\w-]{36})\/log$/))) { author(me); return { log: store.log(me, m[1]) }; }
+    if (is('GET', /^\/api\/log$/)) return { log: store.log(me) };
+    throw new Refused(404, 'not-found', 'There is nothing here.');
+  }
+
+  const answer = async (req, res) => {
+    const path = (req.url ?? '/').split('?')[0];
+    const send = (status, type, body) => { res.writeHead(status, { ...HEADERS, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body) }); res.end(req.method === 'HEAD' ? undefined : body); };
+    try {
+      if (path.startsWith('/api/')) return send(200, 'application/json', JSON.stringify(await api(req, path)));
+      const page = req.method === 'GET' || req.method === 'HEAD' ? PAGE[path] : undefined;
+      if (!page) throw new Refused(404, 'not-found', 'There is nothing here.');
+      send(200, page.type, page.body);
+    } catch (e) {
+      const known = e instanceof Refused;
+      /* (what broke stays in the server's own log) */
+      if (!known) console.error('[rights]', e);
+      if (!res.headersSent) { res.setHeader('Connection', 'close'); send(known ? e.status : 500, 'application/json', JSON.stringify({ code: known ? e.code : 'server', message: known ? e.message : 'The server had a problem.' })); }
+    }
+  };
+  const server = tls ? secure({ ...tls, minVersion: 'TLSv1.2' }, answer) : plain(answer);
+  server.requestTimeout = 20_000; server.headersTimeout = 10_000; server.maxConnections = 500;
+  return server;
+}

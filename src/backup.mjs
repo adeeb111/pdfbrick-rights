@@ -1,0 +1,56 @@
+/* One backup file holds all that is needed to start again on another computer: the database and the server's keys,
+   encrypted with a passphrase. Whoever has the file and the passphrase can open every document: keep them apart. */
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { openStore } from './store.mjs';
+import { writePrivate } from './keys.mjs';
+
+const MARK = Buffer.from('PDFBRICK-RIGHTS-BACKUP-1\n'), MIN = 12;
+const derive = (pass, salt) => scryptSync(pass.normalize('NFKC'), salt, 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 });
+
+export function backup(dir, to, passphrase, now) {
+  if (passphrase.length < MIN) throw new Error(`The passphrase needs ${MIN} letters or more.`);
+  if (existsSync(to)) throw new Error('There is already a file with this name.');
+  const store = openStore(dir, now), copy = join(dir, `copy-${randomBytes(6).toString('hex')}.tmp`);
+  try {
+    const keys = store.snapshot(copy), db = readFileSync(copy);
+    const salt = randomBytes(16), iv = randomBytes(12), c = createCipheriv('aes-256-gcm', derive(passphrase, salt), iv).setAAD(MARK);
+    const head = Buffer.from(JSON.stringify(keys)), size = Buffer.alloc(4); size.writeUInt32BE(head.length);
+    const body = Buffer.concat([c.update(size), c.update(head), c.update(db), c.final()]);
+    writePrivate(`${to}.part`, Buffer.concat([MARK, salt, iv, c.getAuthTag(), body]), 'wx');
+    renameSync(`${to}.part`, to);
+    store.backedUp();
+  } finally { rmSync(copy, { force: true }); store.close(); }
+}
+
+/** Puts a backup into a folder that holds no server yet, and proves every document key in it can be read. */
+export function restore(from, dir, passphrase, now) {
+  if (existsSync(join(dir, 'rights.db')) || existsSync(join(dir, 'keys.json'))) throw new Error('There is already a server in this folder. Restore into an empty one.');
+  const b = readFileSync(from), at = MARK.length;
+  if (b.length < at + 48 || !b.subarray(0, at).equals(MARK)) throw new Error('This is not a PDFBrick Rights backup.');
+  let plain;
+  try {
+    const d = createDecipheriv('aes-256-gcm', derive(passphrase, b.subarray(at, at + 16)), b.subarray(at + 16, at + 28), { authTagLength: 16 }).setAAD(MARK).setAuthTag(b.subarray(at + 28, at + 44));
+    plain = Buffer.concat([d.update(b.subarray(at + 44)), d.final()]);
+  } catch { throw new Error('The passphrase is wrong, or the backup is damaged.'); }
+  const n = plain.readUInt32BE(0);
+  /* (made beside the folder and moved in whole: a restore that stops half-way leaves no half server) */
+  mkdirSync(dirname(resolve(dir)), { recursive: true });
+  const made = mkdtempSync(join(dirname(resolve(dir)), '.restore-'));
+  try {
+    writePrivate(join(made, 'keys.json'), plain.subarray(4, 4 + n)); writePrivate(join(made, 'rights.db'), plain.subarray(4 + n));
+    const store = openStore(made, now); let count;
+    try { store.endSessions(); count = store.checkKeys(); } finally { store.close(); }
+    mkdirSync(dir, { recursive: true });
+    for (const f of ['keys.json', 'rights.db']) renameSync(join(made, f), join(dir, f));
+    return { documents: count, made: statSync(from).mtimeMs };
+  } finally { rmSync(made, { recursive: true, force: true }); }
+}
+
+/** Restores into a folder of its own that is thrown away: says whether the backup would work. */
+export function checkBackup(from, passphrase) {
+  const t = mkdtempSync(join(tmpdir(), 'rights-check-'));
+  try { return restore(from, join(t, 'data'), passphrase); } finally { rmSync(t, { recursive: true, force: true }); }
+}

@@ -1,0 +1,61 @@
+# PDFBrick Rights
+
+A small server you run yourself. It decides who may open a PDF protected with PDFBrick, what they may do with it, and until when.
+
+**Experimental.** Nobody outside the project has reviewed its security yet. Don't use it for anything you can't afford to lose or leak.
+
+The document never comes here. PDFBrick encrypts it on your computer. The server keeps its title, its key, the people who may open it and a history.
+
+## Start
+
+It needs Node 22.13 or newer and nothing else.
+
+```
+node rights.mjs add-admin NAME
+node rights.mjs
+```
+
+Open http://127.0.0.1:8750 to add people. In PDFBrick, open a PDF and choose Tools, Protect for people.
+
+For other computers it needs https. Either give it a certificate or put it behind a proxy that does https:
+
+| Setting | What it is | Without it |
+| --- | --- | --- |
+| `RIGHTS_DATA` | Folder for the database and keys | `data` |
+| `RIGHTS_HOST`, `RIGHTS_PORT` | Where it listens | `127.0.0.1`, `8750` |
+| `RIGHTS_CERT`, `RIGHTS_KEY` | Certificate and its key (PEM files) | http, on this computer only |
+| `RIGHTS_BEHIND_PROXY=1` | A proxy in front does https | |
+
+Behind a proxy all sign-ins come from one address, so the limit of 30 wrong passwords in 15 minutes counts for everyone together.
+
+## Backups: do this first
+
+**If this server is lost without a backup, no protected document can ever be opened again.** That includes yours.
+
+```
+node rights.mjs backup FILE          one encrypted file with everything; the server may go on running
+node rights.mjs check-backup FILE    proves it can be restored, and changes nothing
+node rights.mjs restore FILE         into an empty data folder, here or on another computer
+```
+
+Whoever has the file and its passphrase can open every document. Keep them in two different places.
+
+A restored server is as it was on the day of the backup. Access you took away after that day is back, so look through the documents before you start it.
+
+**Moving to another computer:** back up, stop the old server, restore on the new one, and point the same address at it. The address is inside every protected document, so choose one you can keep, such as `rights.example.com`.
+
+**Nobody can sign in as admin:** `node rights.mjs reset-admin NAME` on the server's own computer.
+
+**Someone may have copied the data folder:** `node rights.mjs new-master-key`, then make a new backup. This protects what comes after. A person who copied the whole folder already has the keys that were in it: protect those documents again.
+
+## What it can and cannot do
+
+- Taking access away counts within about 5 minutes for a document that is open online, and at once the next time it is opened.
+- For someone reading offline it counts when their offline time ends. Allow 7 days and it can take 7 days.
+- It can't take back what a person already copied, printed or photographed.
+- PDFBrick is open source. A person who may open a document could change the app to ignore "no copying". What the server really controls is who gets the key.
+- An admin can give themselves access to any document. The history shows it.
+
+## Tests
+
+`node --test test/`
