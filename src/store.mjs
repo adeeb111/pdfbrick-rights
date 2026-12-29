@@ -352,18 +352,23 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
     /** Asked while a document is open, and to renew an offline licence: no key, and only a refusal is logged. */
     checkDoc: (me, id, device) => signed(current(), licence(me, id, device).licence),
     /** Asked with a licence instead of a session, by an app that reads offline and has just come online: whether that
-     *  licence still counts. It gives nothing: no key, no new licence, only yes or the refusal. */
+     *  licence still counts. It gives nothing new: no key, and never more than the licence already allows. When its author
+     *  allows less by now, the answer is the same licence cut down to that, signed; otherwise it is empty. */
     stillGood({ licence: text, signature }) {
       let l = null;
       try { if (typeof text === 'string' && text.length < 10_000 && isSigned(current(), text, signature)) l = JSON.parse(text); } catch { /* not one of ours */ }
       if (!l) throw bad('This is not a licence of this server.');
-      const u = again(l.user), d = q('SELECT revoked FROM docs WHERE id = ?').get(l.doc), g = d && u && accessOf(l.doc, u.id, now()), on = u && q('SELECT off FROM devices WHERE user = ? AND id = ?').get(u.id, l.device);
+      const u = again(l.user), d = q('SELECT revoked, watermark FROM docs WHERE id = ?').get(l.doc), g = d && u && accessOf(l.doc, u.id, now()), on = u && q('SELECT off FROM devices WHERE user = ? AND id = ?').get(u.id, l.device);
       const no = (code, message) => { throw new Refused(403, code, message); };
       if (!u?.active) no('account-off', 'Your account is turned off.');
       if (!g) no('no-access', 'You have no access to this document.');
       if (d.revoked || g.revoked) no('revoked', 'Access to this document was taken away.');
       if (g.until !== null && g.until <= now()) no('expired', 'Your access to this document has ended.');
       if (on?.off) no('device-off', 'This device was shut out. Ask the person who manages the server.');
+      const least = (...ends) => { const all = ends.filter(e => e !== null); return all.length ? Math.min(...all) : null; }, until = least(l.until, g.until);
+      const less = { ...l, rights: l.rights.filter(r => g.rights.split(' ').includes(r)), until, offlineUntil: l.offlineUntil === null || !g.offline ? null : least(l.offlineUntil, l.issued + g.offline * 3_600_000, until), watermark: l.watermark || !!d.watermark };
+      const same = less.rights.length === l.rights.length && ['until', 'offlineUntil', 'watermark'].every(k => less[k] === l[k]);
+      return same ? {} : signed(current(), less);
     },
     signKey: () => publicOf(current()),
     devices: (me, user) => q('SELECT id, label, first, last, off FROM devices WHERE user = ? ORDER BY last DESC').all(me.role === 'admin' && user ? String(user) : me.id),

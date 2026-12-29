@@ -78,7 +78,7 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
       byName.miss(who); byAddress.miss(from);
       try { const got = await store.login(name, password); byName.clear(who); byAddress.back(from); return got; } finally { checking--; }
     }
-    if (is('POST', /^\/api\/still$/)) { store.stillGood(await bodyOf(req)); return {}; }
+    if (is('POST', /^\/api\/still$/)) return store.stillGood(await bodyOf(req));
     const token = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization ?? '')?.[1], still = () => store.session(token), me = still();
     let m;
     /* (a request can take its time to arrive: whether the person is still signed in is asked again once it is all here) */

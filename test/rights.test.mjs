@@ -253,3 +253,18 @@ test('a licence kept offline is asked about without signing in, and says when ac
   const ben = await idOf('Ben'); await call('Root', 'PATCH', `users/${ben}`, { active: false }); assert.equal(await ask(), 'account-off'); await call('Root', 'PATCH', `users/${ben}`, { active: true });
   assert.equal((await call('Ann', 'POST', `docs/${id}/people`, { name: 'Nobody', rights: [] })).about, 'Nobody');
 });
+test('a licence kept offline is cut down when its author allows less, and never allows more', async () => {
+  await everyone(); const first = { name: 'Ben', rights: ['print', 'copy'], offline: 24 }, id = await protect([first]), l = await call('Ben', 'POST', `docs/${id}/open`, { device }), was = JSON.parse(l.licence);
+  const people = p => call('Ann', 'POST', `docs/${id}/people`, { name: 'Ben', ...p }), ask = async (x = l) => { const r = await call(null, 'POST', 'still', { licence: x.licence, signature: x.signature }); assert.equal(r.status, 200); assert.ok(!('key' in r)); if (r.licence) assert.ok(await good(r)); return { r, l: r.licence ? JSON.parse(r.licence) : null }; };
+  assert.equal((await ask()).l, null);
+  await people({ rights: ['print'], offline: 24 }); assert.deepEqual((await ask()).l, { ...was, rights: ['print'] });
+  await people({ rights: ['print', 'copy'], offline: 2 }); assert.deepEqual((await ask()).l, { ...was, offlineUntil: was.issued + 2 * 3_600_000 });
+  await people({ rights: ['print', 'copy'], offline: 24, until: clock + 3_600_000 }); assert.deepEqual((await ask()).l, { ...was, until: clock + 3_600_000, offlineUntil: clock + 3_600_000 });
+  await people(first); assert.equal((await call('Ann', 'PATCH', `docs/${id}`, { watermark: !was.watermark })).status, 200); assert.equal((await ask()).l?.watermark, was.watermark ? undefined : true);
+  await call('Ann', 'PATCH', `docs/${id}`, { watermark: was.watermark });
+  /* taken away, then given back for reading only and not offline */
+  await call('Ann', 'POST', `docs/${id}/revoke`, { name: 'Ben' }); await people({ rights: [], offline: 0 });
+  const cut = await ask(); assert.deepEqual(cut.l, { ...was, rights: [], offlineUntil: null });
+  /* more than the licence says is had only by signing in, also for one that was cut down */
+  await people({ rights: ['print', 'copy', 'edit'], offline: 720 }); assert.equal((await ask()).l, null); assert.equal((await ask(cut.r)).l, null);
+});

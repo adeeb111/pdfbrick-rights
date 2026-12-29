@@ -82,6 +82,7 @@ A restored server is as it was on the day of the backup. Access you took away af
 
 - Taking access away counts within about 5 minutes for a document that is open online, and at once the next time it is opened.
 - For someone reading offline it counts when their offline time ends. Allow 7 days and it can take 7 days.
+- The same goes for allowing less: fewer permissions, a shorter time offline or the reader's name on the pages count for a copy kept offline as soon as that computer reaches the server. Allowing more counts once the person signs in.
 - It can't take back what a person already copied, printed or photographed.
 - PDFBrick is open source. A person who may open a document could change the app to ignore "no copying". What the server really controls is who gets the key.
 - An admin can give themselves access to any document. The history shows it, also under "Only changes to access and accounts".
@@ -89,4 +90,4 @@ A restored server is as it was on the day of the backup. Access you took away af
 
 ## Tests
 
-`node --test test/`
+`npm test`
