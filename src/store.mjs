@@ -5,7 +5,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, 
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { anyKeys, firstKeys, keysNamed, madeKeys, prepareNext, publicOf, signed } from './keys.mjs';
+import { anyKeys, firstKeys, keysNamed, madeKeys, prepareNext, isSigned, publicOf, signed } from './keys.mjs';
 
 const derive = promisify(scrypt);
 const COST = { N: 2 ** 16, r: 8, p: 1, maxmem: 128 * 1024 * 1024 };
@@ -23,7 +23,7 @@ export const RECHECK = 300;
 
 /** A refusal with words for the person and a code for the app. */
 export class Refused extends Error {
-  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+  constructor(status, code, message, about) { super(message); this.status = status; this.code = code; this.about = about; }
 }
 const bad = message => new Refused(400, 'bad-request', message);
 const sha = s => createHash('sha256').update(s).digest('hex');
@@ -108,7 +108,7 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
   /* (the exact name first: an older server could have made two that differ only in the case of an accented letter) */
   const person = name => { const n = cleanName(name); return q('SELECT * FROM users WHERE fold = ? ORDER BY name = ? COLLATE BINARY DESC').get(folded(n), n); };
   const again = id => q('SELECT * FROM users WHERE id = ?').get(id);
-  const groupOf = name => { const n = cleanName(name), g = q('SELECT * FROM groups WHERE fold = ? ORDER BY name = ? COLLATE BINARY DESC').get(folded(n), n); if (!g) throw new Refused(404, 'no-group', `There is no group named ${cleanName(name)}.`); return g; };
+  const groupOf = name => { const n = cleanName(name), g = q('SELECT * FROM groups WHERE fold = ? ORDER BY name = ? COLLATE BINARY DESC').get(folded(n), n); if (!g) throw new Refused(404, 'no-group', `There is no group named ${cleanName(name)}.`, cleanName(name)); return g; };
   const admins = () => q("SELECT count(*) AS n FROM users WHERE role = 'admin' AND active = 1").get().n;
 
   /** The document, for the one who made it or an admin. To anyone else it does not exist. */
@@ -127,7 +127,7 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
       return { name: `group ${g.name}` };
     }
     const u = person(p?.name);
-    if (!u || !u.active) throw new Refused(404, 'no-person', `There is no account named ${cleanName(p?.name)}.`);
+    if (!u || !u.active) throw new Refused(404, 'no-person', `There is no account named ${cleanName(p?.name)}.`, cleanName(p?.name));
     q('INSERT INTO grants (doc, user, rights, until, offline, revoked) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT (doc, user) DO UPDATE SET rights = excluded.rights, until = excluded.until, offline = excluded.offline, revoked = NULL')
       .run(doc, u.id, checkRights(p.rights ?? []), checkUntil(p.until), checkOffline(p.offline));
     return u;
@@ -351,6 +351,20 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
     },
     /** Asked while a document is open, and to renew an offline licence: no key, and only a refusal is logged. */
     checkDoc: (me, id, device) => signed(current(), licence(me, id, device).licence),
+    /** Asked with a licence instead of a session, by an app that reads offline and has just come online: whether that
+     *  licence still counts. It gives nothing: no key, no new licence, only yes or the refusal. */
+    stillGood({ licence: text, signature }) {
+      let l = null;
+      try { if (typeof text === 'string' && text.length < 10_000 && isSigned(current(), text, signature)) l = JSON.parse(text); } catch { /* not one of ours */ }
+      if (!l) throw bad('This is not a licence of this server.');
+      const u = again(l.user), d = q('SELECT revoked FROM docs WHERE id = ?').get(l.doc), g = d && u && accessOf(l.doc, u.id, now()), on = u && q('SELECT off FROM devices WHERE user = ? AND id = ?').get(u.id, l.device);
+      const no = (code, message) => { throw new Refused(403, code, message); };
+      if (!u?.active) no('account-off', 'Your account is turned off.');
+      if (!g) no('no-access', 'You have no access to this document.');
+      if (d.revoked || g.revoked) no('revoked', 'Access to this document was taken away.');
+      if (g.until !== null && g.until <= now()) no('expired', 'Your access to this document has ended.');
+      if (on?.off) no('device-off', 'This device was shut out. Ask the person who manages the server.');
+    },
     signKey: () => publicOf(current()),
     devices: (me, user) => q('SELECT id, label, first, last, off FROM devices WHERE user = ? ORDER BY last DESC').all(me.role === 'admin' && user ? String(user) : me.id),
     /** A person shuts out their own lost device; an admin anyone's. It gets no key and no new licence from then on. */

@@ -1,7 +1,7 @@
 /* The server's own keys, in keys.json beside the database: the master key that every document key is stored under, and
    the key that signs licences. A new master key is written as keys.next.json first; the database says which of the two
    counts, so a computer that stops half-way always finds the right one. */
-import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
+import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, sign, verify } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -40,3 +40,5 @@ export function signed(keys, licence) {
   const text = JSON.stringify(licence);
   return { licence: text, signature: sign('sha256', Buffer.from(text), { key: createPrivateKey(keys.signing), dsaEncoding: 'ieee-p1363' }).toString('base64') };
 }
+/** Whether this server signed it. */
+export const isSigned = (keys, text, signature) => typeof signature === 'string' && verify('sha256', Buffer.from(text), { key: createPublicKey(keys.signing), dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64'));

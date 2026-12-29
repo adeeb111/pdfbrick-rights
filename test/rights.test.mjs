@@ -245,3 +245,11 @@ test('a server made before this version starts, and its people sign in', async (
   const { DatabaseSync } = await import('node:sqlite'), db = new DatabaseSync(join(old, 'rights.db')); db.exec('DROP INDEX users_fold; DROP TABLE joins; ALTER TABLE users DROP COLUMN fold; ALTER TABLE groups DROP COLUMN fold; ALTER TABLE sessions DROP COLUMN device'); db.close();
   s = openStore(old); assert.equal((await s.login('ZOÉ', PASS)).name, 'Zoé'); s.close(); rmSync(old, { recursive: true, force: true, maxRetries: 3 });
 });
+test('a licence kept offline is asked about without signing in, and says when access was taken away', async () => {
+  await everyone(); const id = await protect([{ name: 'Ben', rights: [], offline: 24 }]), l = await call('Ben', 'POST', `docs/${id}/open`, { device }), ask = async (x = l) => { const r = await call(null, 'POST', 'still', { licence: x.licence, signature: x.signature }); assert.ok(!('key' in r) && !('licence' in r)); return r.code ?? 'yes'; };
+  assert.equal(await ask(), 'yes'); assert.equal(await ask({ ...l, licence: l.licence.replace('Plan', 'Plon') }), 'bad-request'); assert.equal(await ask({ licence: null }), 'bad-request');
+  await call('Ann', 'POST', `docs/${id}/revoke`, { name: 'Ben' }); assert.equal(await ask(), 'revoked'); await call('Ann', 'POST', `docs/${id}/people`, { name: 'Ben', rights: [], offline: 24 }); assert.equal(await ask(), 'yes');
+  await call('Ben', 'POST', 'devices', { id: device.id, off: true }); assert.equal(await ask(), 'device-off'); await call('Ben', 'POST', 'devices', { id: device.id, off: false });
+  const ben = await idOf('Ben'); await call('Root', 'PATCH', `users/${ben}`, { active: false }); assert.equal(await ask(), 'account-off'); await call('Root', 'PATCH', `users/${ben}`, { active: true });
+  assert.equal((await call('Ann', 'POST', `docs/${id}/people`, { name: 'Nobody', rights: [] })).about, 'Nobody');
+});
