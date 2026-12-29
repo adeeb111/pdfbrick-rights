@@ -66,7 +66,7 @@ const PAGES = {
   async users() {
     const { users } = await api('GET', 'users'), s = await api('GET', 'status'), old = !s.lastBackup || Date.now() - s.lastBackup > 7 * 86_400_000;
     return [el('h1', {}, 'People'),
-      el('p', { className: 'card' }, `${s.documents} documents, ${s.accounts} accounts. `, s.lastBackup ? `Last backup ${day(s.lastBackup)}. ` : 'No backup yet. ', old ? 'Make one now: if this server is lost without a backup, no document can be opened again.' : ''),
+      el('p', { className: 'card' }, `${s.documents} ${s.documents === 1 ? 'document' : 'documents'}, ${s.accounts} ${s.accounts === 1 ? 'account' : 'accounts'}. `, s.lastBackup ? `Last backup ${day(s.lastBackup)}. ` : 'No backup yet. ', old ? 'Make one now: if this server is lost without a backup, no document can be opened again.' : ''),
       el('form', { className: 'card row', onsubmit: act(f => api('POST', 'users', { name: f.get('name'), password: f.get('password'), role: f.get('role') }), 'Account added.') },
         el('input', { name: 'name', required: true, placeholder: 'Name', 'aria-label': 'Name', className: 'grow', autocomplete: 'off' }),
         el('input', { name: 'password', type: 'password', required: true, minLength: 10, placeholder: 'Password, 10 or more', 'aria-label': 'Password, 10 letters or more', className: 'grow', autocomplete: 'new-password' }),

@@ -27,3 +27,5 @@ th { font-weight: 500; color: var(--soft); }
 .scroll { overflow-x: auto; }
 #said { max-width: 920px; margin: 14px auto 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
 #said.bad { border-color: var(--go); }
+/* (on a phone each row is a block of its own, so a name is never broken into letters) */
+@media (max-width: 640px) { thead { display: none; } tr { display: block; border-top: 1px solid var(--line); padding: 8px 0; } td { display: block; border: 0; padding: 4px 0; } td:first-child { font-weight: 600; } }
