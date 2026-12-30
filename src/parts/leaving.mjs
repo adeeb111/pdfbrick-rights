@@ -31,10 +31,10 @@ export default {
         /* (a document counts in a collection only while its owner is in charge of both, so some may stop counting) */
         const lie = () => t.collections.reduce((n, c) => n + store.collections.collection(me, c.id).documents, 0), before = lie(), renamed = [];
         for (const d of t.documents) {
-          const doc = q('SELECT * FROM docs WHERE id = ?').get(d.id), own = decide(doc, heir.id, now()), by = q('SELECT until, revoked FROM grants WHERE doc = ? AND user = ?').get(d.id, heir.id);
+          const doc = q('SELECT * FROM docs WHERE id = ?').get(d.id), own = decide(doc, heir.id, now()), by = q('SELECT rights, until, revoked FROM grants WHERE doc = ? AND user = ?').get(d.id, heir.id);
           store.handOver(me, d.id, heir.name);
-          /* (whoever is in charge can let themselves in anyway: without this, a document only the leaver could open would be shut to everyone) */
-          if (!by || by.revoked || (by.until !== null && by.until <= now())) { setGrant(d.id, { name: heir.name, rights: RIGHTS, offline: own.g?.offline ?? 0 }); log(me.name, 'access given', d.id, `${heir.name}: ${['read', ...RIGHTS].join(', ')}`); }
+          /* (whoever is in charge can give themselves everything anyway. Without this, a document only the leaver could open would be shut to everyone, and one they could only read before would stay so) */
+          if (!by || by.revoked || by.until !== null || !RIGHTS.every(r => by.rights.split(' ').includes(r))) { setGrant(d.id, { name: heir.name, rights: RIGHTS, offline: own.g?.offline ?? 0 }); log(me.name, 'access given', d.id, `${heir.name}: ${['read', ...RIGHTS].join(', ')}`); }
         }
         for (const c of t.collections) { const n = freeName(c.name, u, heir); if (n !== c.name) { store.collections.rename(me, c.id, { name: n }); renamed.push(n); } store.collections.handOver(me, c.id, { name: heir.name }); }
         for (const a of t.assistants) store.assistants.off(me, a.id);

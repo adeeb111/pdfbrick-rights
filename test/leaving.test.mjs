@@ -51,6 +51,14 @@ test('leaving is refused where it would lose something, and then nothing at all 
   /* (something at the very end fails: the documents that were handed over before it are not) */
   const off = store.turnOff; store.turnOff = () => { throw new Error('broken on purpose'); }; const quiet = console.error; console.error = () => {}; try { assert.equal((await go('Root', { user: ids.Eve, to: 'Dan Moss' }))[0], 500); } finally { store.turnOff = off; console.error = quiet; }
 });
+test('who takes over gets everything, also where they had only a part of it or until a day', async () => {
+  const eve = await ok('Root', 'POST', 'users', { name: 'Eve Hart', password: PASS, role: 'author' }); tokens['Eve Hart'] = (await store.login('Eve Hart', PASS)).token;
+  const part = await doc('Part', [{ name: 'Dan Moss', rights: ['print'], offline: 5 }], 'Eve Hart'), short = await doc('Short', [{ name: 'Dan Moss', rights: ['copy'], until: clock + 9 * DAY }], 'Eve Hart');
+  await ok('Root', 'POST', 'leaving', { user: eve.id ?? (await ok('Root', 'GET', 'users')).users.find(u => u.name === 'Eve Hart').id, to: 'Dan Moss' });
+  const docs = (await ok('Dan Moss', 'GET', 'docs')).docs, his = id => docs.find(d => d.id === id).people.find(p => p.name === 'Dan Moss');
+  for (const [id, offline] of [[part, 5], [short, 0]]) assert.deepEqual([his(id).rights.length, his(id).until, his(id).offline], [7, null, offline]);
+});
+
 test('an admin leaves: what lay in their collection and belongs to others is said; assistants stop; a reader needs no heir', async () => {
   const songs = await doc('Shelf', [], 'Dan Moss'), col = (await ok('Mia Stone', 'POST', 'collections', { name: 'All' })).id; await ok('Mia Stone', 'POST', `collections/${col}/docs`, { add: [songs] }); await ok('Mia Stone', 'POST', `collections/${col}/people`, { name: 'Ben' }); await ok('Mia Stone', 'POST', 'assistants', { name: 'Helper', may: 'look', days: 7 }); assert.ok(await opens('Ben', songs));
   const to = n => ok('Root', 'POST', 'leaving/look', { user: ids['Mia Stone'], to: n }); assert.equal((await to('Eve')).asleep, 1); const r = await to('Root'); assert.deepEqual([r.asleep, r.assistants, r.collections], [0, 1, 1]);
