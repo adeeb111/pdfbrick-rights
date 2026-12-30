@@ -56,13 +56,13 @@ const RESERVED = /^(this computer$|group\s)|\(\s*assistant\s+of\b/;
 /** `make`: only starting the server and adding its first admin may begin a new one. Any other command in the wrong folder must say so. */
 /** Stands in a data folder while a backup is being put there (backup.mjs). */
 export const RESTORING = 'restoring';
-export function openStore(dir, now = () => Date.now(), { make = true, second = 'optional', restoring = false } = {}) {
+export function openStore(dir, now = () => Date.now(), { make = true, second = 'optional', restoring = false, org } = {}) {
   if (!restoring && existsSync(join(dir, RESTORING))) throw new Error(`A restore into ${resolve(dir)} did not finish. Run the same restore command again: it starts from the beginning.`);
   if (!make && !existsSync(join(dir, 'rights.db'))) throw new Error(`There is no server in ${resolve(dir)}. Set RIGHTS_DATA to its data folder.`);
   mkdirSync(dir, { recursive: true });
   /* (asked before anything is written, new keys included) */
   if (existsSync(join(dir, 'rights.db'))) {
-    const was = new DatabaseSync(join(dir, 'rights.db')), form = was.prepare('PRAGMA user_version').get().user_version; was.close();
+    const was = new DatabaseSync(join(dir, 'rights.db')); let form; try { form = was.prepare('PRAGMA user_version').get().user_version; } finally { was.close(); }
     if (form > FORM) throw new Error('This data folder was used by a newer version of the server. Start that version, or a newer one. Nothing was changed.');
   }
   let keys = anyKeys(dir) ?? firstKeys(dir);
@@ -330,7 +330,7 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
       if (!await samePassword(typeof password === 'string' ? password.slice(0, 200) : '', u.hash)) { log(me.name, 'second step refused', null, 'wrong password'); throw new Refused(403, 'wrong-password', 'The password is wrong.'); }
       if (again(u.id).code) throw new Refused(409, 'code-on', 'The second step is on already.');
       const secret = newSecret(); setups.set(u.id, { secret, end: now() + 600_000 });
-      return { secret: base32(secret), address: address(secret, u.name) };
+      return { secret: base32(secret), address: address(secret, u.name, org) };
     },
     /** On from the first right code: that proves the phone has it. The codes on paper are shown this once. */
     confirmSecond(me, code) {

@@ -241,7 +241,7 @@ function signIn() {
   noQuestion();
   $('header').hidden = true; main.className = '';
   /* (an account that still has to set up its phone code does that on the other page, which has the same session) */
-  signInForm({ title: 'Read a document', about: 'Sign in with the name you were given.', send: v => api('login', v), say, company, to: '/sso/start?to=view', done: v => { token = v.token; sessionStorage.setItem('rights', token); if (v.setUp) location.href = '/'; else begin(); } });
+  signInForm({ title: 'Read a document', about: org ? `${org}. Sign in with the name you were given.` : 'Sign in with the name you were given.', send: v => api('login', v), say, company, to: '/sso/start?to=view', done: v => { token = v.token; sessionStorage.setItem('rights', token); if (v.setUp) location.href = '/'; else begin(); } });
 }
 function choose() {
   noQuestion();
@@ -259,7 +259,7 @@ $('#less').addEventListener('click', () => resize(1 / 1.25)); $('#more').addEven
 $('#close').addEventListener('click', () => { say(''); closeDoc(); });
 $('#out').addEventListener('click', async () => { if (open) closeDoc(); sessionStorage.removeItem(LINK); const over = api('logout').catch(() => {}); signedOut(); say(''); await over; });
 const ticket = /^#ticket=([\w-]{43})$/.exec(location.hash)?.[1];
-const company = (await fetch('/api/about').then(r => r.json()).catch(() => ({}))).sso, said = saidInAddress();
+const { sso: company, org } = await fetch('/api/about').then(r => r.json()).catch(() => ({})), said = saidInAddress();
 /* (the address of a link, or of one's own document on the first page) */
 function came() { const secret = /^#file=([\w-]{43})$/.exec(location.hash)?.[1], doc = /^#doc=([\w-]{36})$/.exec(location.hash)?.[1]; if (secret) { sessionStorage.setItem(LINK, secret); pressed = false; } if (doc) { wanted = doc; sessionStorage.removeItem(LINK); } if (secret || doc) history.replaceState(null, '', '/view'); return !!(secret || doc); }
 let wanted = null; came();

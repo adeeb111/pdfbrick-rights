@@ -27,6 +27,21 @@ An assistant (an AI or a script with a key of its own) can ask only for what is 
 
 What remains: an assistant can be talked into a bad suggestion by a title or message somebody typed. So read the numbers before you say yes, and give it only the documents it needs. A new password does not switch assistants off: look through the list if someone else had yours.
 
+## Several organizations on one server
+
+**Apart:** each has its own data folder with its own database, master key, signing key, people, sessions, assistants, devices, history, settings, files and backups. No table holds two of them. The host name a request was sent to decides once, before anything else, which one answers. Limits against guessing are counted for each alone.
+
+**Shared, so not apart:**
+
+- **The computer and whoever controls it.** That person can read all of them.
+- **The program.** All run in one process under one account. A hole that lets someone run code in it opens all of them. For organizations that must not depend on each other at all, run a server for each, under different accounts or on different computers.
+- **Its time.** One with very heavy work slows the others. Each may have 200 requests under way, and the whole server takes 1000 connections; someone who fills those shuts everyone out for that time.
+- **The disk.** One that fills it stops all. Each admin sees how much room is left on it.
+- **The certificate.** One that lists several host names shows them all to anybody who looks. Use a certificate for `*.example.com`, or a proxy with one for each, if that matters.
+- **The passphrase for daily backups**, unless one names its own `RIGHTS_BACKUP_PASSFILE`.
+
+The name of an organization is shown on its sign-in page to anyone who knows its host name.
+
 ## Who has to be trusted
 
 - **Whoever runs the server's computer.** `keys.json` stands beside the database. A person who can read that folder has every document key. As long as the documents stay with their authors, that person still needs the files. **With locked files kept here, that person has both, and can open them.** Switch it on only where you trust the computer and everyone who can reach its disk. Protect the computer and encrypt its disk.

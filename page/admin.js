@@ -40,7 +40,7 @@ async function api(method, path, body) {
 }
 const outside = () => { if (!openHow()) return signIn(); say(''); main.replaceChildren(head('How it works', { up: ['home'] }), ...how()); scrollTo(0, 0); };
 const signedOut = () => { token = me = null; turn++; sessionStorage.removeItem('rights'); $('header').hidden = true; document.body.classList.remove('inside'); signIn(); };
-const signIn = () => signInForm({ title: 'PDFBrick Rights', about: 'Your documents, only for the people you choose.', send: v => api('POST', 'login', v), say, company, to: '/sso/start', done: async v => { token = v.token; sessionStorage.setItem('rights', token); await start(); } });
+const signIn = () => signInForm({ title: org ?? 'PDFBrick Rights', about: 'Your documents, only for the people you choose.', send: v => api('POST', 'login', v), say, company, to: '/sso/start', done: async v => { token = v.token; sessionStorage.setItem('rights', token); await start(); } });
 
 /* ---- going from screen to screen */
 const at = () => location.hash.slice(1).split('/').map(decodeURIComponent), to = (...parts) => `#${parts.map(encodeURIComponent).join('/')}`;
@@ -215,7 +215,7 @@ const PAGES = {
   /* ---- one's own account */
   async account() {
     const s = me.company ? null : await api('GET', 'second');
-    return [head(me.name, { face: face(me.name), about: ROLE[me.role][3] }), s && !s.on ? el('section', { className: 'card' }, line('phone', 'Make it safer', 'Add a code from your phone', ['phone'])) : null,
+    return [head(me.name, { face: face(me.name), about: org ? `${org}. ${ROLE[me.role][3]}` : ROLE[me.role][3] }), s && !s.on ? el('section', { className: 'card' }, line('phone', 'Make it safer', 'Add a code from your phone', ['phone'])) : null,
       el('section', { className: 'card' }, s?.on ? line('phone', 'Phone code is on', `${s.left} of 10 paper codes left`, ['phone']) : null, me.company ? el('div', { className: 'line' }, ico('company'), el('b', {}, 'You sign in with your company account')) : line('key', 'Change password', '', ['mypassword']), line('computer', 'My devices', 'Shut out one that was lost', ['devices']), line('out', 'Sign out', '', async () => { await api('POST', 'logout').catch(() => {}); signedOut(); say(''); }))];
   },
   async mypassword() {
@@ -284,11 +284,13 @@ async function start() {
   document.body.classList.toggle('inside', !me.setUp);
   $('nav').replaceChildren(...[...NAV, ...parts.flatMap(p => p.nav ?? [])].filter(n => may(n[3])).map(([page, icon, text, , foot]) => { const a = link([page], foot ? '' : 'wide', ico(icon), el('span', {}, text)); a.dataset.page = page; return a; }));
   $('#me').replaceChildren(face(me.name), el('span', {}, me.name)); $('#me').setAttribute('aria-label', `Your account, ${me.name}`);
+  /* (only when one server has several organizations) */
+  if (org) $('.brand strong').textContent = org;
   await show();
 }
 addEventListener('hashchange', () => { if (me) show(); else outside(); });
 /* (back from the company sign-in: the ticket is used once and taken out of the address) */
-const ticket = /^#ticket=([\w-]{43})$/.exec(location.hash)?.[1], said = saidInAddress(), company = (await fetch('/api/about').then(r => r.json()).catch(() => ({}))).sso;
+const ticket = /^#ticket=([\w-]{43})$/.exec(location.hash)?.[1], said = saidInAddress(), { sso: company, org } = await fetch('/api/about').then(r => r.json()).catch(() => ({}));
 if (ticket || said) history.replaceState(null, '', '/');
 if (ticket) try { const v = await api('POST', 'sso/finish', { ticket }); token = v.token; sessionStorage.setItem('rights', token); } catch (x) { say(x.message, true); }
 if (token) start().catch(x => { if (token) signedOut(); say(x.message, true); }); else outside();

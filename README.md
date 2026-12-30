@@ -143,6 +143,37 @@ Someone removed at the company stays signed in here for up to 12 hours: turn the
 
 Every change is tested against a real Keycloak. Entra ID has not been tried yet.
 
+## Several organizations on one server
+
+Only if you need it: a school and a club, or an office that runs this for its clients. Each has its own host name, people, documents, keys and history, in a folder of its own. With one organization nothing here matters to you.
+
+A school has a server at `rights.school.example`. Now a club joins it at `rights.club.example`. On the server's computer, with `RIGHTS_DATA` set and under the account the server runs as:
+
+```
+node rights.mjs first-org school rights.school.example             the server that is here already; nothing is moved
+node rights.mjs add-org club rights.club.example "Rosa Lane"       a new one and its first admin; asks for a password
+```
+
+Start the server again once. After that it takes up changes by itself.
+
+- The host name must be the very address people use, with its port if there is one: `rights.school.example:8443`. Two names: `NAME,OTHER`. Any other name gets the answer that nothing is there.
+- Both names must lead to this computer, and the certificate must hold both. A proxy in front must pass the host name on (nginx: `proxy_set_header Host $http_host;`).
+
+| Command | What it does |
+| --- | --- |
+| `orgs` | Lists them, with their folders and last backups |
+| `org-off NAME`, `org-on NAME` | Switches one off or on. Nothing is ever deleted |
+| `org-title NAME "Hill School"` | The name people see when they sign in |
+| `org-hosts NAME HOST` | Other host names. Keep the old one too: it is in every protected file |
+
+**Every other command** then needs to know which one: `node rights.mjs backup FILE --org club`. Only `auto-backup` without it makes one for each. The backups made every day cover all that are on: those of the first go into `RIGHTS_BACKUP_DIR`, those of each other into a folder there with its name.
+
+**Settings:** the first goes by the environment as before. Each other can have a file `settings` in its folder, `places/NAME`, with lines such as `RIGHTS_SSO_ISSUER=...`: `RIGHTS_URL`, everything that begins with `RIGHTS_SSO_`, `RIGHTS_SECOND_STEP`, `RIGHTS_BACKUP_PASSFILE`, `RIGHTS_BACKUP_KEEP`. Company sign-in is never shared. Switch it off and on for a change to count.
+
+**One is broken?** It says that it is out of order, and the others go on. The server's own log says why. `/api/health` at its host name tells about it alone; at `127.0.0.1` it tells whether all are well, without names. To restore it: `org-off NAME`, move its folder away, `restore FILE --org NAME`, `org-on NAME`. For the first one move only `rights.db`, `rights.db-wal`, `rights.db-shm`, `keys.json` and `files`: the folder `places` beside them holds the others.
+
+A backup does not hold `organizations.json` (which host name is whose) or the files `settings`. Copy them too. There can be 50 at most. What they still share is in [SECURITY.md](SECURITY.md).
+
 ## Backups: do this first
 
 **If this server is lost without a backup, no protected document can ever be opened again.** That includes yours.

@@ -19,5 +19,6 @@ export function stepOf(secret, code, now, last = 0) {
 }
 export const paperCodes = () => Array.from({ length: 10 }, () => Array.from({ length: 10 }, () => PAPER[randomInt(PAPER.length)]).join('').replace(/^.{5}/, '$&-'));
 export const paperForm = code => { const c = String(code ?? '').toUpperCase().replace(/[\s-]/g, ''); return c.length === 10 ? c : null; };
-/** What the QR code says. The name is cut to plain letters: it is only a label in the person's app. */
-export const address = (secret, name) => `otpauth://totp/PDFBrick%20Rights:${name.normalize('NFKD').replace(/[^\w.@-]/g, '').slice(0, 30) || 'account'}?secret=${base32(secret)}&issuer=PDFBrick%20Rights`;
+/** What the QR code says. The name is cut to plain letters: it is only a label in the person's app. `org`:
+ *  its short name when a server has several, or an app could take the same name in two of them for one and overwrite the first. */
+export const address = (secret, name, org) => `otpauth://totp/PDFBrick%20Rights:${name.normalize('NFKD').replace(/[^\w.@-]/g, '').slice(0, org ? 15 : 30) || 'account'}${org ? `@${org.slice(0, 20)}` : ''}?secret=${base32(secret)}&issuer=PDFBrick%20Rights`;
