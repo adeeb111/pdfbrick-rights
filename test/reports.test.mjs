@@ -100,6 +100,8 @@ test('the history is searched by person, title, kind and days, in parts, also fa
   assert.ok((await find({ person: 'ros' })).log.every(l => /rosa/i.test(`${l.who} ${l.about}`))); assert.ok((await find({ title: 'SONG' })).log.every(l => l.title === 'Songs')); assert.deepEqual([...new Set((await find({ kind: 'opened' })).log.map(l => l.what))], ['opened']); assert.ok((await find({ kind: 'changes' })).log.every(l => l.what !== 'opened'));
   const early = (await find({ from: start, to: start + 1 })).log; assert.ok(early.length && early.every(l => l.at === start)); assert.equal((await find({ from: start - DAY, to: start })).log.length, 0);
   core.together(() => { for (let i = 0; i < 130_000; i++) core.q("INSERT INTO log (at, who, what) VALUES (?, 'Root', 'signed in')").run(clock); core.log("O'Hara", 'a new thing'); });
+  /* (writing so much at once can outlast a connection that waits: let both ends see that it is closed) */
+  await new Promise(r => setTimeout(r, 100));
   let r = await find({ kind: 'access', title: 'Secret' }), n = 1; assert.equal(r.log.length, 0); assert.ok(r.before); while (!r.log.length && r.before && n++ < 10) r = await find({ kind: 'access', title: 'Secret', before: r.before }); assert.equal(r.log[0].title, 'Secret'); assert.ok(n < 5);
   assert.equal((await find({ kind: 'signin' })).log.length, 100); assert.equal((await find({ kind: 'other', person: "o'hara" })).log[0].what, 'a new thing');
 });

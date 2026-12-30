@@ -6,6 +6,7 @@ import { btn, el, ico, say } from '/ui.js';
 const LAPTOP = '<rect class="s" x="16" y="22" width="92" height="62" rx="6"/><path class="t" d="M6 84h112l-6 10H12z"/>', PERSON = (x, y) => `<circle class="t" cx="${x}" cy="${y}" r="11"/><path class="t" d="M${x - 19} ${y + 34}c0-14 8-20 19-20s19 6 19 20z"/>`;
 const PAPER = (x, y) => `<path class="s" d="M${x} ${y}h24l10 10v34h-34z"/><path d="M${x + 24} ${y}v10h10M${x + 7} ${y + 20}h20M${x + 7} ${y + 28}h20"/>`, PADLOCK = (x, y) => `<path d="M${x + 5} ${y + 10}v-5a7 7 0 0 1 14 0v5"/><rect class="k" x="${x}" y="${y + 10}" width="24" height="18" rx="4"/><path class="o" d="M${x + 12} ${y + 17}v4"/>`;
 const KEY = (x, y) => `<circle class="b" cx="${x}" cy="${y}" r="7"/><path class="b" d="M${x + 7} ${y}h20M${x + 20} ${y}v6M${x + 27} ${y}v6"/>`, SERVER = (x, y) => `<rect class="s" x="${x}" y="${y}" width="58" height="22" rx="4"/><rect class="s" x="${x}" y="${y + 26}" width="58" height="22" rx="4"/><path d="M${x + 9} ${y + 11}h4M${x + 9} ${y + 37}h4M${x + 38} ${y + 11}h11M${x + 38} ${y + 37}h11"/>`;
+const SHEET = 'M118 34h62l26 26v104h-88z';
 const ART = {
   lock: `${LAPTOP}${PAPER(45, 30)}${PADLOCK(68, 50)}<path class="d" d="M122 52h26"/>${SERVER(154, 30)}${KEY(122, 40)}`,
   send: `${PERSON(30, 42)}<path class="s" d="M76 36h68v44H76z"/><path d="M76 36l34 26 34-26"/>${PADLOCK(98, 52)}<path class="d" d="M56 58h14M150 58h14"/>${PERSON(190, 42)}`,
@@ -21,9 +22,13 @@ const ART = {
   onlyme: `${LAPTOP}${PERSON(62, 42)}<path class="d" d="M114 54h36"/><path class="r" d="M126 46l12 16M138 46l-12 16"/><rect class="s" x="162" y="26" width="34" height="58" rx="6"/><path d="M175 77h8"/>`,
   address: `${PAPER(30, 30)}${PADLOCK(50, 50)}<path class="d" d="M82 54h16"/><path class="s" d="M106 38h78l14 16-14 16h-78z"/><circle cx="184" cy="54" r="3"/><path d="M116 49h52M116 59h34"/>`,
   small: `<path class="t" d="M20 48 66 16l46 32v44H20z"/>${SERVER(37, 40)}<path class="b" d="M128 62a14 14 0 0 1 0 20M137 54a26 26 0 0 1 0 36"/>${PERSON(180, 46)}`,
+  team: `${PERSON(62, 44)}${PERSON(158, 44)}<g transform="translate(-11 -8) scale(1.1)">${PERSON(110, 42)}</g>`,
+  copy: `${SERVER(28, 30)}<path class="d" d="M94 54h32"/><path class="b" d="M118 46l9 8-9 8"/><path class="s" d="M142 28h42l10 10v44h-52z"/><path d="M152 28v16h26V28M154 82V60h28v22"/>`,
   cloud: `<path class="t" d="M44 88a22 22 0 0 1 2-44 32 32 0 0 1 60-6 25 25 0 0 1 14 50z"/>${SERVER(54, 38)}<path class="d" d="M130 66h24"/>${PERSON(184, 46)}`,
 };
-export function art(name) { const s = el('span', { className: 'art', 'aria-hidden': 'true' }); s.innerHTML = `<svg viewBox="0 0 220 104">${ART[name]}</svg>`; return s; }
+/* (the one at the top of the first screen is larger: a locked sheet, and a key on its way to two people) */
+const WIDE = { welcome: `<path class="t" transform="rotate(-9 162 100)" d="${SHEET}"/><path class="s" d="${SHEET}"/><path d="M180 34v26h26M134 66h30M134 82h56M134 98h56M134 114h34"/><path d="M184 128v-9a14 14 0 0 1 28 0v9"/><rect class="k" x="174" y="128" width="48" height="38" rx="8"/><path class="o" d="M198 142v9"/><path class="d" d="M64 78c14-22 28-28 46-28M230 112c16 2 26-4 38-18"/><circle class="s" cx="42" cy="104" r="32"/><circle class="t" cx="42" cy="95" r="10"/><path class="t" d="M22 125c2-12 9-17 20-17s18 5 20 17a32 32 0 0 1-40 0z"/><circle class="s" cx="290" cy="74" r="32"/><circle class="t" cx="290" cy="65" r="10"/><path class="t" d="M270 95c2-12 9-17 20-17s18 5 20 17a32 32 0 0 1-40 0z"/><circle class="b" cx="250" cy="146" r="9"/><path class="b" d="M259 146h30M280 146v8M289 146v8"/>` };
+export function art(name) { const s = el('span', { className: 'art', 'aria-hidden': 'true' }); s.innerHTML = WIDE[name] ? `<svg viewBox="0 0 330 196">${WIDE[name]}</svg>` : `<svg viewBox="0 0 220 104">${ART[name]}</svg>`; return s; }
 const scenes = (list, numbered) => el(numbered ? 'ol' : 'div', { className: `scenes${numbered ? ' counted' : ''}${list.length === 4 ? ' four' : ''}` }, list.map(([pic, title, text]) => el(numbered ? 'li' : 'section', { className: 'scene' }, art(pic), el('b', {}, title), el('small', {}, text))));
 const part = (title, about, ...kids) => el('section', { className: 'part' }, el('h2', {}, title), about ? el('p', { className: 'soft' }, about) : null, ...kids);
 const what = (icon, title, text, open = false) => el('details', { className: 'line-more', open }, el('summary', { className: 'line' }, ico(icon), el('b', { className: 'grow' }, title), ico('plus')), el('p', {}, text));

@@ -77,8 +77,8 @@ function make(core) {
     try {
       try { h = await open(at(f.name)); if ((await h.stat()).size !== f.size) throw new Error('its size changed'); } catch (e) { if (e.code !== 'ENOENT') console.error('[rights] a kept file cannot be read:', e.message); throw new Refused(404, 'file-gone', 'The file is not here any more. Ask the person who shared it to send it to you.'); }
       own.patient(); const res = own.begin('application/pdf', f.size, { 'Content-Disposition': attachment(name) });
-      /* (gone away in the middle: nothing went wrong here) */
-      try { await pipeline(h.createReadStream({ autoClose: false }), res); return true; } catch (e) { if (!/^(ERR_STREAM|ECONN|EPIPE|ABORT)/.test(e.code ?? '')) throw e; return false; }
+      /* (gone away in the middle: nothing went wrong here. Hung up once the last byte was on its way: it has the file, so it counts) */
+      try { await pipeline(h.createReadStream({ autoClose: false }), res); return true; } catch (e) { if (!/^(ERR_STREAM|ECONN|EPIPE|ABORT)/.test(e.code ?? '')) throw e; return res.writableEnded; }
     } finally { await h?.close().catch(() => {}); out--; if (!who) outByLink--; else if (sending.get(who) > 1) sending.set(who, sending.get(who) - 1); else sending.delete(who); }
   };
 

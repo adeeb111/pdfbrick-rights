@@ -527,6 +527,13 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
       if (!u?.active || u.role === 'reader') throw new Refused(404, 'no-person', 'Choose an author or admin whose account is on.');
       together(() => { q('UPDATE docs SET owner = ? WHERE id = ?').run(u.id, d.id); log(me.name, 'handed over', d.id, u.name); });
     },
+    /** How often documents were opened on each of the last seven days: all of them for an admin, their own for an author.
+        `from`: midnight today where the person is. */
+    week(me, from) {
+      const at = Number.isSafeInteger(from) && Math.abs(now() - from) < 2 * 86_400_000 ? from : now() - now() % 86_400_000, first = at - 6 * 86_400_000, days = Array(7).fill(0), own = me.role !== 'admin';
+      for (const { d, n } of q(`SELECT CAST((at - ?) / 86400000 AS INTEGER) AS d, count(*) AS n FROM log WHERE at >= ? AND at < ? AND what = 'opened'${own ? ' AND doc IN (SELECT id FROM docs WHERE owner = ?)' : ''} GROUP BY d`).all(first, first, at + 86_400_000, ...(own ? [me.id] : []))) days[d] = n;
+      return days;
+    },
     status: () => ({ documents: q('SELECT count(*) AS n FROM docs').get().n, accounts: q('SELECT count(*) AS n FROM users WHERE active = 1').get().n, lastBackup: Number(meta('backup')) || null, backupProblem: meta('backup-problem') || null, backupOldKeys: Number(meta('backup')) > 0 && Number(meta('keys-made')) >= Number(meta('backup')) }),
 
     /* ---- recovery: from the server's own command line only (rights.mjs), never over the network */

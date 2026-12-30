@@ -140,6 +140,7 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
     if ((m = is('GET', /^\/api\/users\/([\w-]{36})\/devices$/))) { admin(me); return { devices: store.devices(me, m[1]) }; }
     if (is('POST', /^\/api\/devices$/)) { store.switchDevice(me, await body()); return {}; }
     if (is('GET', /^\/api\/status$/)) { admin(me); return { ...store.status(), version: VERSION }; }
+    if (is('GET', /^\/api\/week$/)) { author(me); return { days: store.week(me, Number(new URL(req.url, 'http://x').searchParams.get('from'))) }; }
     if ((m = is('GET', /^\/api\/docs\/([\w-]{36})\/log$/))) { author(me); return { log: store.log(me, m[1], part(req)) }; }
     if (is('GET', /^\/api\/log$/)) return { log: store.log(me, undefined, part(req)) };
     /* (what a part answers: its method, address, who may ask, and the work) */

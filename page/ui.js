@@ -46,6 +46,14 @@ export const sure = (icon, title, text, yes, more = []) => new Promise(done => {
     el('div', { className: 'two' }, el('button', { value: 'no', autofocus: true }, 'Cancel'), el('button', { className: 'go', value: 'yes' }, yes))));
   document.body.append(d); d.showModal();
 });
+/** Seven days as bars, today last; each says its own number, so nothing has to be pointed at. */
+export function week(days, names) {
+  const top = Math.max(...days, 1), s = el('span', { className: 'week', role: 'img', 'aria-label': days.map((n, i) => `${names[i]}: ${n}`).join(', ') });
+  s.innerHTML = `<svg viewBox="0 0 224 92" preserveAspectRatio="xMinYMid">${days.map((n, i) => { const x = i * 32 + 4, h = n ? Math.max(6, Math.round(n / top * 54)) : 3; return `<rect${n ? '' : ' class="none"'} x="${x}" y="${72 - h}" width="24" height="${h}" rx="${n ? 4 : 1.5}"/>${n ? `<text class="n" x="${x + 12}" y="${66 - h}">${Number(n)}</text>` : ''}`; }).join('')}</svg>`;
+  /* (names of days come from this computer's language: text, never HTML) */
+  names.forEach((name, i) => { const t = document.createElementNS('http://www.w3.org/2000/svg', 'text'); t.setAttribute('x', i * 32 + 16); t.setAttribute('y', 89); t.textContent = name; s.firstChild.append(t); });
+  return s;
+}
 /** A field with its name above it and a picture in it; a password can be looked at. */
 export function field(icon, label, props) {
   const id = props.id ?? `f-${props.name}`, input = el('input', { ...props, id });
