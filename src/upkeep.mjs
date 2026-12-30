@@ -46,18 +46,20 @@ export function autoBackup(data, { to, passFile, keep }, now = () => Date.now())
   } catch (e) { if (made) rmSync(made, { force: true }); try { tell(e.message.slice(0, 300)); } catch { /* the data folder itself cannot be written: said below */ } throw e; }
 }
 
+/** A day has passed, the last one failed, or the master key is newer than it. */
+export const isDue = (store, at) => { const s = store.status(); return at - store.lastBackup() >= DAY - HOUR / 2 || !!s.backupProblem || !!s.backupOldKeys; };
 /** Looks every hour whether a day has passed since the last one. It runs as a process of its own: it takes seconds, in which this one would answer nobody. */
-export function backupDaily(store, { every = HOUR, now = () => Date.now(), run = runBackup } = {}) {
+export function backupDaily(store, { every = HOUR, now = () => Date.now(), run = () => runBackup() } = {}) {
   let busy = false;
   const look = async () => {
     if (busy) return; busy = true;
-    try { if (now() - store.lastBackup() >= DAY - HOUR / 2 || store.status().backupProblem || store.status().backupOldKeys) console.log((await run()).trim()); }
+    try { if (isDue(store, now())) console.log((await run()).trim()); }
     catch (e) { console.error('[rights] automatic backup failed:', String(e.message).trim()); } finally { busy = false; }
   };
   const timer = setInterval(look, every); timer.unref(); void look();
   return { look, stop: () => clearInterval(timer) };
 }
-const runBackup = () => new Promise((yes, no) => execFile(process.execPath, [fileURLToPath(new URL('../rights.mjs', import.meta.url)), 'auto-backup'], { env: process.env, timeout: 30 * 60_000, windowsHide: true }, (e, out, err) => (e ? no(new Error(err || e.message)) : yes(out))));
+export const runBackup = (...more) => new Promise((yes, no) => execFile(process.execPath, [fileURLToPath(new URL('../rights.mjs', import.meta.url)), 'auto-backup', ...more], { env: process.env, timeout: 30 * 60_000, windowsHide: true }, (e, out, err) => (e ? no(new Error(err || e.message)) : yes(out))));
 
 /** Takes up a renewed certificate. One that is half written or does not fit its key is left alone and looked at again. */
 export function renewedCertificate(server, certFile, keyFile, { every = 60_000 } = {}) {

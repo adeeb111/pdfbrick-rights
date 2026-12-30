@@ -15,7 +15,7 @@ const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ['
     ...(path === '/view' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } : {}),
     ...(file.startsWith('pdfium/') ? { 'Cache-Control': 'private, max-age=86400' } : {}) }]));
 PAGE['/parts.js'] = { type: TYPES.js, body: Buffer.from(`${PAGE_PARTS.map((f, i) => `import p${i} from '/${f}';`).join('\n')}\nexport default [${PAGE_PARTS.map((f, i) => `p${i}`).join(', ')}];\n`) };
-const HEADERS = {
+export const HEADERS = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
@@ -47,7 +47,15 @@ function guard(most, now, what = 'passwords or codes') {
   };
 }
 
-export function rightsServer(store, { tls, company = null, proxy = false, now = () => Date.now() } = {}) {
+export const rightsServer = (store, set = {}) => listener(answers(store, set), set.tls);
+/** What listens. Which of several stores a request is for is decided in orgs.mjs, before `answers`. */
+export function listener(answer, tls) {
+  const server = tls ? secure({ ...tls, minVersion: 'TLSv1.2' }, answer) : plain(answer);
+  server.requestTimeout = LONGEST; server.headersTimeout = 10_000; server.maxConnections = 500;
+  return server;
+}
+/** Answers every request for one store. `title`: the name of the organization, when there are several. */
+export function answers(store, { tls, company = null, proxy = false, now = () => Date.now(), title } = {}) {
   const byName = guard(5, now), byAddress = guard(30, now), byCode = guard(10, now), byLink = guard(30, now, 'links');
   let checking = 0;
   /** Where a request comes from. Behind a proxy: the address that proxy saw and wrote last. One home or office has a whole IPv6 network, so only its first half counts. */
@@ -67,7 +75,7 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
 
   async function api(req, path, own) {
     const is = (method, re) => req.method === method && re.exec(path);
-    if (is('GET', /^\/api\/about$/)) return { app: 'pdfbrick-rights', version: 1, signKey: store.signKey(), sso: company?.name ?? null };
+    if (is('GET', /^\/api\/about$/)) return { app: 'pdfbrick-rights', version: 1, signKey: store.signKey(), sso: company?.name ?? null, ...(title && { org: title }) };
     if (is('GET', /^\/api\/health$/)) return alive();
     if (company && req.method === 'POST' && path.startsWith('/api/sso/')) {
       const b = await bodyOf(req);
@@ -190,8 +198,6 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
       res.setHeader('Connection', 'close'); send(known ? e.status : 500, 'application/json', JSON.stringify({ code: known ? e.code : 'server', message: known ? e.message : 'The server had a problem.', ...(known && e.why && { why: e.why }), ...(known && e.about ? { about: e.about } : {}) }));
     }
   };
-  const server = tls ? secure({ ...tls, minVersion: 'TLSv1.2' }, answer) : plain(answer);
   store.started?.();
-  server.requestTimeout = LONGEST; server.headersTimeout = 10_000; server.maxConnections = 500;
-  return server;
+  return answer;
 }
