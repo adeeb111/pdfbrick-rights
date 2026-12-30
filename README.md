@@ -17,7 +17,7 @@ node rights.mjs add-admin NAME
 node rights.mjs
 ```
 
-Open http://127.0.0.1:8750 to add people. In PDFBrick, open a PDF and choose Tools, Protect for people.
+Open http://127.0.0.1:8750: the first screen shows what to do, step by step. In PDFBrick, open a PDF and choose Tools, Protect for people.
 
 For other computers it needs https. Either give it a certificate or put it behind a proxy that does https:
 
@@ -77,7 +77,7 @@ paper for when the phone is not there. Each code works once.
 | `RIGHTS_SECOND_STEP=all` | Everyone with a password here must have it |
 
 Someone who must have it and does not yet can only set it up, on this server's page. **Lost phone and paper:** an admin
-presses **Phone lost** under People. For the last admin, `node rights.mjs reset-admin NAME` takes it off. People with the
+opens People, presses the name, then **Phone lost**. For the last admin, `node rights.mjs reset-admin NAME` takes it off. People with the
 company sign-in use that one's second step.
 
 Reading and protecting with PDFBrick needs version 1.5 for such an account; PDFBrick 1.4 cannot ask for the code.
@@ -94,7 +94,7 @@ Works with Microsoft Entra ID, Keycloak and others that speak OpenID Connect. Re
 | `RIGHTS_SSO_NAME` | What the button says after "Sign in with" |
 | `RIGHTS_SSO_NEW=no` | Nobody gets a new account by signing in |
 
-On a first visit a person gets a reader account, which can open nothing until someone gives it access. Someone who already has an account here with a password keeps it: under People, **Company sign-in** makes a link that joins that account to the company account of the person you send it to. It works once, for 7 days. With `RIGHTS_SSO_NEW=no` this is the only way in.
+On a first visit a person gets a reader account, which can open nothing until someone gives it access. Someone who already has an account here with a password keeps it: under People, on their name, **Company sign-in** makes a link that joins that account to the company account of the person you send it to. It works once, for 7 days. With `RIGHTS_SSO_NEW=no` this is the only way in.
 
 Someone removed at the company stays signed in here for up to 12 hours: turn their account off here too.
 

@@ -354,11 +354,11 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
       });
       return { id };
     },
-    /** The newest first, `DOCS_AT_ONCE` at a time: `after` is the last one of the answer before. `find`: letters in the title. */
-    docs(me, { after, find } = {}) {
+    /** The newest first, `DOCS_AT_ONCE` at a time: `after` is the last one of the answer before. `find`: letters in the title. `id`: that one alone. */
+    docs(me, { after, find, id } = {}) {
       const last = after ? q('SELECT created, id FROM docs WHERE id = ?').get(String(after)) : null, words = folded(String(find ?? '').slice(0, 200));
       if (after && !last) throw bad('There is no such document to go on from.');
-      const where = [me.role !== 'admin' && ['d.owner = ?', me.id], last && ['(d.created, d.id) < (?, ?)', last.created, last.id], words && ['instr(folded(d.title), ?) > 0', words]].filter(Boolean);
+      const where = [me.role !== 'admin' && ['d.owner = ?', me.id], last && ['(d.created, d.id) < (?, ?)', last.created, last.id], words && ['instr(folded(d.title), ?) > 0', words], id && ['d.id = ?', String(id)]].filter(Boolean);
       const all = q(`SELECT d.id, d.title, u.name AS owner, d.created, d.revoked, d.watermark FROM docs d JOIN users u ON u.id = d.owner ${where.length ? `WHERE ${where.map(w => w[0]).join(' AND ')}` : ''} ORDER BY d.created DESC, d.id DESC LIMIT ${DOCS_AT_ONCE + 1}`).all(...where.flatMap(w => w.slice(1)));
       return { docs: all.slice(0, DOCS_AT_ONCE).map(d => ({ ...d, watermark: !!d.watermark, people: people(d.id) })), more: all.length > DOCS_AT_ONCE };
     },

@@ -1,177 +1,263 @@
-/* The admin page. Every name and title is put in as text, never as HTML. The session lives in this tab only. */
+/* The admin page. The session lives in this tab only. Each screen has its own address after the #, so Back and Reload do
+   what people expect. */
 import { saidInAddress } from '/said.js';
 import { signInForm } from '/code.js';
 import { qrPicture } from '/qr.js';
-const RIGHTS = [['print', 'Print'], ['copy', 'Copy text'], ['edit', 'Edit'], ['annotate', 'Comment'], ['fill', 'Fill in forms'], ['assemble', 'Move pages'], ['ai', 'AI assistants']];
-const NAMES = Object.fromEntries(RIGHTS), ROLES = [['reader', 'Reader: opens documents'], ['author', 'Author: protects documents too'], ['admin', 'Admin: manages everything']];
-const $ = s => document.querySelector(s), main = $('main');
-let token = sessionStorage.getItem('rights'), me = null, page = 'docs';
+import { $, btn, el, empty, face, faces, field, go, howToRead, ico, say, steps, sure, tag, tiles } from '/ui.js';
 
-function el(tag, props = {}, ...kids) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) { if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); }
-  e.append(...kids.filter(k => k !== null && k !== undefined));
-  return e;
-}
-const say = (text, bad = false) => { const s = $('#said'); s.textContent = text; s.className = bad ? 'bad' : ''; s.hidden = !text; };
-const OFFLINE = [[0, 'Not offline'], [1, 'Offline 1 hour'], [24, 'Offline 1 day'], [168, 'Offline 7 days'], [720, 'Offline 30 days']];
-const day = ms => ms ? new Date(ms).toLocaleDateString() : '', time = ms => new Date(ms).toLocaleString();
+const RIGHTS = [['print', 'Print'], ['copy', 'Copy text'], ['fill', 'Fill in forms'], ['annotate', 'Comment'], ['edit', 'Edit'], ['assemble', 'Move pages'], ['ai', 'Use AI on it']];
+const ALL = RIGHTS.map(r => r[0]), NAMES = Object.fromEntries(RIGHTS);
+/* what most people want, in one press; anything else is the person's own choice */
+const WAYS = [['read', 'read', 'Only read', 'Nothing else'], ['print', 'print', 'Read and print', 'On paper too'], ['form', 'fill', 'Fill in', 'Forms, and print'], ['all', 'edit', 'Everything', 'As if it were theirs'], ['own', 'settings', 'I choose', 'One by one']];
+const GIVES = { read: [], print: ['print'], form: ['fill', 'print'], all: ALL };
+const ROLES = [['reader', 'read', 'Reads', 'Opens what others share'], ['author', 'send', 'Shares', 'Protects documents too'], ['admin', 'settings', 'Manages', 'People, groups, everything']], ROLE = Object.fromEntries(ROLES.map(r => [r[0], r]));
+const OFFLINE = [[0, 'No'], [1, '1 hour'], [24, '1 day'], [168, '7 days'], [720, '30 days']];
+const NAV = [['home', 'home', 'Home'], ['docs', 'doc', 'Documents', 'author'], ['people', 'people', 'People', 'admin'], ['groups', 'group', 'Groups', 'admin'], ['history', 'clock', 'History', 'admin']];
+const UNDER = { doc: 'docs', give: 'docs', past: 'docs', share: 'docs', person: 'people', add: 'people', password: 'people', devices: 'people', group: 'groups' };
+
+const main = $('main');
+let token = sessionStorage.getItem('rights'), me = null, turn = 0;
+const day = ms => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }), clock = ms => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`, may = role => !role || me.role === 'admin' || me.role === role;
 /* a chosen day counts to its end, in the time of this computer */
-const endOf = v => { if (!v) return null; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d, 23, 59, 59, 999).getTime(); };
+const endOf = d => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
 
 async function api(method, path, body) {
   let r;
   try { r = await fetch(`/api/${path}`, { method, headers: { ...(token && { Authorization: `Bearer ${token}` }), ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) }); }
   catch { throw new Error('The server does not answer.'); }
   const v = await r.json().catch(() => ({}));
-  if (!r.ok) { if (r.status === 401 && token && !path.startsWith('sso/')) { signedOut(); } throw Object.assign(new Error(v.message ?? 'The server had a problem.'), { code: v.code }); }
+  if (!r.ok) { if (r.status === 401 && token && !path.startsWith('sso/')) signedOut(); throw Object.assign(new Error(v.message ?? 'The server had a problem.'), { code: v.code }); }
   return v;
 }
-/** The form for giving access starts from what that person or group has now, so nothing they had is lost unseen. */
-function prefill(form, d) {
-  const f = form.elements, group = f.to?.value ?? '', name = (group || f.name.value).trim().toLowerCase(), has = d.people.find(p => !!p.group === !!group && !p.revoked && p.name.toLowerCase() === name);
-  if (!has && !form.dataset.filled) return;
-  for (const b of form.querySelectorAll('[name=rights]')) b.checked = !!has?.rights.includes(b.value);
-  const u = has?.until && new Date(has.until), two = n => String(n).padStart(2, '0');
-  f.until.value = u ? `${u.getFullYear()}-${two(u.getMonth() + 1)}-${two(u.getDate())}` : '';
-  if (has?.offline && !OFFLINE.some(([n]) => n === has.offline)) f.offline.append(el('option', { value: has.offline }, offline(has.offline)));
-  f.offline.value = String(has?.offline ?? 0); form.dataset.filled = has ? '1' : '';
-}
-/** Runs an action with its button off, says how it went, and shows the page again. */
-const act = (work, done) => async e => {
-  e.preventDefault();
-  const b = e.submitter ?? e.currentTarget, form = e.currentTarget.tagName === 'FORM' ? e.currentTarget : null;
-  b.disabled = true;
-  try { if (await work(form && new FormData(form)) === false) return; await show(); say(done); } catch (x) { say(x.message, true); } finally { b.disabled = false; }
+const signedOut = () => { token = me = null; turn++; sessionStorage.removeItem('rights'); $('header').hidden = true; signIn(); };
+const signIn = () => signInForm({ title: 'PDFBrick Rights', about: 'Your documents, only for the people you choose.', send: v => api('POST', 'login', v), say, company, to: '/sso/start', done: async v => { token = v.token; sessionStorage.setItem('rights', token); await start(); } });
+
+/* ---- going from screen to screen */
+const at = () => location.hash.slice(1).split('/').map(decodeURIComponent), to = (...parts) => `#${parts.map(encodeURIComponent).join('/')}`;
+/* (drawn before anything is said about it, or the new screen would clear the message) */
+const move = (...parts) => { if (location.hash !== to(...parts)) history.pushState(null, '', to(...parts)); return show(); };
+const link = (parts, className, ...kids) => el('a', { href: to(...parts), className }, ...kids);
+/** The top of a screen: the way back, its name, and what can be made there. */
+const head = (title, { up, face: pic, about, action } = {}) => el('div', { className: 'head' }, up ? link(up, 'button round', ico('back'), el('span', { className: 'unseen' }, 'Back')) : null, pic ?? null, el('div', { className: 'grow' }, el('h1', {}, title), about ? el('p', { className: 'soft' }, about) : null), action ?? null);
+/** Runs an action with its button off and says how it went. `then`: the screen after it; without one, this screen again. */
+const act = (work, done, then) => async e => {
+  e.preventDefault(); const b = e.submitter ?? e.currentTarget, form = e.currentTarget.tagName === 'FORM' ? e.currentTarget : null; b.disabled = true;
+  try { if (await work(form && new FormData(form), form) === false) return; if (token) await (then ? move(...then) : show()); if (done) say(done); } catch (x) { say(x.message, true); } finally { b.disabled = false; }
 };
-const act2 = (work, done) => async e => { try { await work(e); await show(); say(done); } catch (x) { await show().catch(() => {}); say(x.message, true); } };
-const signedOut = () => { token = me = null; sessionStorage.removeItem('rights'); $('header').hidden = true; signIn(); };
+/** Something that is on or off, with what it does beside it. */
+const toggle = (icon, title, text, on, change) => el('label', { className: 'line' }, ico(icon), el('span', { className: 'grow' }, el('b', {}, title), el('small', {}, text)), el('input', { type: 'checkbox', role: 'switch', checked: on, onchange: async e => { e.target.disabled = true; try { await change(e.target.checked); await show(); } catch (x) { e.target.checked = on; e.target.disabled = false; say(x.message, true); } } }));
+const line = (icon, title, text, target) => { const kids = [ico(icon), el('span', { className: 'grow' }, el('b', {}, title), text ? el('small', {}, text) : null), ico('forward')]; return Array.isArray(target) ? link(target, 'line', ...kids) : el('button', { type: 'button', className: 'line', onclick: target }, ...kids); };
 
-const signIn = () => signInForm({ el, title: 'PDFBrick Rights', send: v => api('POST', 'login', v), say, company, to: '/sso/start', done: async v => { token = v.token; sessionStorage.setItem('rights', token); await start(); } });
-
-const table = (heads, rows) => el('div', { className: 'scroll' }, el('table', {}, el('thead', {}, el('tr', {}, ...heads.map(h => el('th', {}, h)))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', {}, c ?? '')))))));
-const status = p => p.revoked ? 'Taken away' : !p.active ? 'Account off' : p.until && p.until <= Date.now() ? `Ended ${day(p.until)}` : p.until ? `Until ${day(p.until)}` : 'No end date', offline = h => h ? OFFLINE.find(([n]) => n === h)?.[1] ?? `Offline ${h} hours` : '';
-
-/* what is looked for among the documents, and how many answers of 50 are shown: kept when the page is drawn again */
+/* ---- documents */
 let find = '', shown = 1;
 async function someDocs() {
   const docs = []; let more = true;
   for (let i = 0; i < shown && more; i++) { const r = await api('GET', `docs?${new URLSearchParams({ ...(find && { find }), ...(docs.length && { after: docs.at(-1).id }) })}`); docs.push(...r.docs); more = r.more; }
   return { docs, more };
 }
+const oneDoc = async id => { const { docs } = await api('GET', `docs?${new URLSearchParams({ id })}`); if (!docs.length) throw new Error('This document is not here any more.'); return docs[0]; };
+const now = p => !p.revoked && p.active !== false && !(p.until && p.until <= Date.now());
+const state = p => p.revoked ? ['close', 'Taken away', 'off'] : p.active === false ? ['power', 'Account is off', 'off'] : p.until && p.until <= Date.now() ? ['clock', `Ended ${day(p.until)}`, 'off'] : p.until ? ['calendar', `Until ${day(p.until)}`, ''] : null;
+const docRow = d => link(['doc', d.id], 'line', ico(d.revoked ? 'lock' : 'doc'), el('span', { className: 'grow' }, el('b', {}, d.title), el('small', {}, d.revoked ? 'Closed to everyone' : `${d.owner}, ${day(d.created)}`)), faces(d.people.filter(now)), ico('forward'));
+const howTo = () => steps([['doc', 'Open the PDF', 'In PDFBrick on a computer'], ['people', 'Protect, For people', 'Choose who may open it'], ['send', 'Send the file', 'By mail, chat or a USB stick']]);
 
 const PAGES = {
+  async home() {
+    const big = (parts, icon, title, text) => el('a', { className: 'door', href: typeof parts === 'string' ? parts : to(...parts) }, el('span', { className: 'big' }, ico(icon)), el('b', {}, title), el('small', {}, text));
+    const s = me.role === 'admin' ? await api('GET', 'status') : null;
+    const docs = may('author') ? (await api('GET', 'docs')).docs : [];
+    /* (a new server: what is still to do, until it is done) */
+    const todo = s ? [[s.accounts > 1, 'people', 'Add your people', 'Everyone who will read or share', ['add']], [s.documents > 0, 'doc', 'Protect a first PDF', 'It takes a minute in PDFBrick', ['share']], [!!s.lastBackup, 'save', 'Make a backup', 'Without one, a broken server loses everything', ['backup']]] : [], did = todo.filter(x => x[0]).length;
+    return [head(`Hello, ${me.name}`),
+      s && did < todo.length ? el('section', { className: 'card' }, el('div', { className: 'row' }, el('h2', { className: 'grow' }, 'Getting started'), el('span', { className: 'soft' }, `${did} of ${todo.length}`)), el('progress', { max: todo.length, value: did, 'aria-label': `${did} of ${todo.length} done` }),
+        ...todo.map(([ok, icon, title, text, target]) => ok ? el('div', { className: 'line done' }, ico('check'), el('span', { className: 'grow' }, el('b', {}, title))) : line(icon, title, text, target))) : null,
+      s?.backupProblem ? el('section', { className: 'card warned' }, line('warn', 'The last backup failed', s.backupProblem, ['backup'])) : s?.lastBackup && Date.now() - s.lastBackup > 7 * 86_400_000 ? el('section', { className: 'card warned' }, line('warn', 'The last backup is old', `It was made on ${day(s.lastBackup)}`, ['backup'])) : null,
+      el('div', { className: 'doors' }, big('/view', 'read', 'Read a document', 'Open a file you were sent'), may('author') ? big(['share'], 'send', 'Share a PDF', 'Choose who may open it') : null, may('admin') ? big(['add'], 'plus', 'Add a person', 'So they can read or share') : null),
+      may('author') ? null : howToRead(),
+      docs.length ? el('section', { className: 'card' }, el('div', { className: 'row' }, el('h2', { className: 'grow' }, 'Newest documents'), link(['docs'], 'more', 'All')), ...docs.slice(0, 4).map(docRow)) : null];
+  },
+  async share() {
+    const site = location.origin;
+    return [head('Share a PDF', { up: ['docs'] }), howTo(),
+      el('section', { className: 'card' }, el('h2', {}, 'PDFBrick asks for this address'), el('div', { className: 'row' }, el('input', { value: site, readOnly: true, 'aria-label': 'Address of this server', className: 'grow', onfocus: e => e.target.select() }), btn('copy', 'Copy', async () => { try { await navigator.clipboard.writeText(site); say('Copied.'); } catch { say('Select the address and copy it.', true); } })), el('p', { className: 'soft' }, 'The file stays with you. This server keeps only its key.'))];
+  },
   async docs() {
-    if (me.role === 'reader') return [el('h1', {}, 'Documents'), el('p', { className: 'soft' }, 'Open your documents in PDFBrick, or here in the browser.'), el('a', { className: 'button go', href: '/view' }, 'Read a document')];
-    const { docs, more } = await someDocs(), { groups } = await api('GET', 'groups');
-    if (!docs.length && !find) return [el('h1', {}, 'Documents'), el('p', { className: 'soft' }, 'Nothing yet. Protect a PDF in PDFBrick and it shows here.')];
-    const search = more || find || shown > 1 || docs.length > 8 ? el('form', { className: 'card row', onsubmit: async e => { e.preventDefault(); find = new FormData(e.target).get('find').trim(); shown = 1; await show().catch(x => say(x.message, true)); } },
-      el('input', { name: 'find', type: 'search', value: find, placeholder: 'Title of a document', 'aria-label': 'Title of a document', className: 'grow' }), el('button', {}, 'Find')) : null;
-    return [el('h1', {}, 'Documents'), ...(search ? [search] : []), ...(docs.length ? [] : [el('p', { className: 'soft' }, 'No document has this in its title.')]), ...docs.map(d => el('section', { className: 'card' },
-      el('div', { className: 'row' }, el('div', { className: 'grow' }, el('h2', {}, d.title), el('span', { className: 'soft' }, `${d.owner}, ${day(d.created)}${d.revoked ? '. Closed to everyone' : ''}`)),
-        el('button', { onclick: act(async () => { if (!d.revoked && !confirm(`Close "${d.title}" to everyone?`)) return false; await api('PATCH', `docs/${d.id}`, { revoked: !d.revoked }); }, d.revoked ? 'Open again.' : 'Closed to everyone.') }, d.revoked ? 'Open again' : 'Close to everyone'),
-        el('button', { onclick: act(() => api('PATCH', `docs/${d.id}`, { watermark: !d.watermark }), d.watermark ? 'No name on the pages.' : 'Each reader sees their own name across the pages.') }, d.watermark ? 'Name on pages: on' : 'Name on pages: off'),
-        el('button', { onclick: () => history(d) }, 'History'),
-        me.role === 'admin' ? el('button', { onclick: act(async () => { const n = prompt(`Hand "${d.title}" over to which author?`); if (!n) return false; await api('POST', `docs/${d.id}/owner`, { name: n }); }, `Handed over. ${d.owner} can still open it: take that away below if it should end.`) }, 'Hand over') : null),
-      table(['Person', 'May', 'Access', ''], d.people.map(p => [p.group ? `${p.name} (group of ${p.members})` : p.name, ['Read', ...p.rights.map(r => NAMES[r])].join(', '), [status(p), !p.revoked && offline(p.offline)].filter(Boolean).join('. '),
-        p.revoked ? '' : el('button', { onclick: act(() => api('POST', `docs/${d.id}/revoke`, p.group ? { group: p.name } : { name: p.name }), `${p.name} can no longer open it.`) }, 'Take away')])),
-      el('form', { className: 'row', onsubmit: act(f => api('POST', `docs/${d.id}/people`, { ...(f.get('to') ? { group: f.get('to') } : { name: f.get('name') }), rights: f.getAll('rights'), until: endOf(f.get('until')), offline: Number(f.get('offline')) }), 'Access given.') },
-        groups.length ? el('select', { name: 'to', 'aria-label': 'A person or a group', onchange: e => { const n = e.target.form.elements.name; n.hidden = !!e.target.value; n.required = !e.target.value; prefill(e.target.form, d); } }, el('option', { value: '' }, 'A person'), ...groups.map(g => el('option', { value: g.name }, `Group: ${g.name}`))) : null,
-        el('input', { name: 'name', required: true, placeholder: 'Name of the person', 'aria-label': 'Name of the person', className: 'grow', onchange: e => prefill(e.target.form, d) }),
-        ...RIGHTS.map(([v, l]) => el('label', { className: 'tick' }, el('input', { type: 'checkbox', name: 'rights', value: v }), l)),
-        el('label', { className: 'tick' }, 'Until', el('input', { type: 'date', name: 'until' })), el('select', { name: 'offline', 'aria-label': 'Reading without the server' }, ...OFFLINE.map(([v, l]) => el('option', { value: v }, l))), el('button', { className: 'go' }, 'Give access')))),
-      ...(more ? [el('button', { onclick: async e => { e.target.disabled = true; shown++; await show().catch(x => { shown--; e.target.disabled = false; say(x.message, true); }); } }, 'Older')] : [])];
+    const { docs, more } = await someDocs(), action = link(['share'], 'button go', ico('plus'), el('span', {}, 'Share a PDF'));
+    if (!docs.length && !find) return [head('Documents', { action }), empty('doc', 'No documents yet', 'Three steps to the first one:', howTo())];
+    const search = more || find || shown > 1 || docs.length > 8 ? el('form', { className: 'row', role: 'search', onsubmit: async e => { e.preventDefault(); find = new FormData(e.target).get('find').trim(); shown = 1; await show(); } }, el('span', { className: 'in grow' }, ico('search'), el('input', { name: 'find', type: 'search', value: find, placeholder: 'Find a title', 'aria-label': 'Find a title' })), el('button', {}, 'Find')) : null;
+    return [head('Documents', { action }), search, docs.length ? el('section', { className: 'card' }, docs.map(docRow)) : empty('search', 'Nothing found', 'No document has this in its title.', btn('close', 'Show all', () => { find = ''; show(); })), more ? btn('clock', 'Older documents', async e => { e.currentTarget.disabled = true; shown++; await show(); }) : null];
   },
-  async users() {
-    const { users } = await api('GET', 'users'), s = await api('GET', 'status'), old = !s.lastBackup || Date.now() - s.lastBackup > 7 * 86_400_000;
-    return [el('h1', {}, 'People'),
-      el('p', { className: 'card' }, `${s.documents} ${s.documents === 1 ? 'document' : 'documents'}, ${s.accounts} ${s.accounts === 1 ? 'account' : 'accounts'}. `, s.lastBackup ? `Last backup ${day(s.lastBackup)}. ` : 'No backup yet. ', old ? 'Make one now: if this server is lost without a backup, no document can be opened again.' : '', s.backupProblem ? el('strong', {}, ` The last automatic backup failed: ${s.backupProblem}`) : ''),
-      el('form', { className: 'card row', onsubmit: act(f => api('POST', 'users', { name: f.get('name'), password: f.get('password'), role: f.get('role') }), 'Account added.') },
-        el('input', { name: 'name', required: true, placeholder: 'Name', 'aria-label': 'Name', className: 'grow', autocomplete: 'off' }),
-        el('input', { name: 'password', type: 'password', required: true, minLength: 10, placeholder: 'Password, 10 or more', 'aria-label': 'Password, 10 letters or more', className: 'grow', autocomplete: 'new-password' }),
-        el('select', { name: 'role', 'aria-label': 'Role' }, ...ROLES.map(([v, l]) => el('option', { value: v }, l))), el('button', { className: 'go' }, 'Add')),
-      el('section', { className: 'card' }, table(['Name', 'Role', 'Account', ''], users.map(u => [u.name,
-        el('select', { 'aria-label': `Role of ${u.name}`, onchange: act2(e => api('PATCH', `users/${u.id}`, { role: e.target.value }), 'Role changed.') }, ...ROLES.map(([v]) => el('option', { value: v, selected: v === u.role }, v))), `${u.active ? 'On' : 'Off'}${u.company ? ', company account' : u.second ? ', with phone code' : ''}`,
-        el('div', { className: 'row' }, u.company ? null : el('button', { onclick: () => u.name === me.name ? account() : newPassword(u) }, 'New password'), company && !u.company ? el('button', { onclick: () => joinLink(u) }, 'Company sign-in') : null, u.second && u.name !== me.name ? el('button', { onclick: act(async () => { if (!confirm(`Take the phone code off ${u.name}'s account? Do this only when you are sure it is ${u.name} who asks.`)) return false; await api('PATCH', `users/${u.id}`, { second: false }); }, `${u.name} signs in with the password alone and can set up a new phone.`) }, 'Phone lost') : null, el('button', { onclick: () => devices(u) }, 'Devices'), el('button', { onclick: act(() => api('PATCH', `users/${u.id}`, { active: !u.active }), u.active ? `${u.name} is signed out and cannot sign in.` : `${u.name} can sign in again.`) }, u.active ? 'Turn off' : 'Turn on'))])))];
+  async doc(id) {
+    const d = await oneDoc(id), on = d.people.filter(p => !p.revoked), off = d.people.filter(p => p.revoked);
+    const person = p => el('div', { className: 'line who' }, face(p.name, !!p.group), el('span', { className: 'grow' }, el('b', {}, p.name), p.group ? el('small', {}, count(p.members, 'person', 'people')) : null,
+      el('span', { className: 'tags' }, p.revoked ? null : tag('read', 'Read'), ...(p.revoked ? [] : p.rights.map(r => tag(r, NAMES[r]))), state(p) ? tag(...state(p)) : null, !p.revoked && p.offline ? tag('offline', OFFLINE.find(([h]) => h === p.offline)?.[1] ?? count(p.offline, 'hour', 'hours')) : null)),
+      link(['give', d.id, p.group ? 'group' : 'person', p.name], 'button', ico(p.revoked ? 'back' : 'edit'), el('span', {}, p.revoked ? 'Give back' : 'Change')),
+      p.revoked ? null : btn('close', 'Take away', act(async () => { if (!await sure('lock', `Take it away from ${p.name}?`, 'They can no longer open it. You can give it back later.', 'Take away')) return false; await api('POST', `docs/${d.id}/revoke`, p.group ? { group: p.name } : { name: p.name }); }, `${p.name} can no longer open it.`)));
+    return [head(d.title, { up: ['docs'], about: `Shared by ${d.owner}, ${day(d.created)}` }),
+      d.revoked ? el('section', { className: 'card warned' }, el('div', { className: 'line' }, ico('lock'), el('span', { className: 'grow' }, el('b', {}, 'Closed to everyone'), el('small', {}, 'Nobody below can open it now')))) : null,
+      el('section', { className: 'card' }, el('div', { className: 'row' }, el('h2', { className: 'grow' }, 'Who may open it'), link(['give', d.id], 'button go', ico('plus'), el('span', {}, 'Add'))), on.map(person), off.length ? el('details', {}, el('summary', {}, `Taken away (${off.length})`), off.map(person)) : null),
+      el('section', { className: 'card' },
+        toggle('lock', 'Closed to everyone', 'Shuts it at once, also for people above', !!d.revoked, async v => { if (v && !await sure('lock', 'Close it to everyone?', 'Nobody can open it until you switch this off.', 'Close it')) return; await api('PATCH', `docs/${d.id}`, { revoked: v }); say(v ? 'Closed to everyone.' : 'Open again.'); }),
+        toggle('name', 'Name across the pages', 'Each reader sees their own name on it', d.watermark, async v => { await api('PATCH', `docs/${d.id}`, { watermark: v }); say(v ? 'Each reader sees their own name.' : 'No name on the pages.'); }),
+        line('clock', 'What happened', 'Who opened it and when', ['past', d.id]), me.role === 'admin' ? line('send', 'Hand it over', `To someone else than ${d.owner}`, ['hand', d.id]) : null)];
   },
+  async hand(id) {
+    const d = await oneDoc(id), l = (await api('GET', 'users')).users.filter(u => u.active && u.role !== 'reader' && u.name !== d.owner);
+    return [head('Hand it over', { up: ['doc', id], about: d.title }), l.length ? el('section', { className: 'card' }, l.map(u => el('button', { type: 'button', className: 'line', onclick: act(async () => { if (!await sure('send', `Hand it to ${u.name}?`, `${u.name} then decides who may open it. ${d.owner} can still read it.`, 'Hand over')) return false; await api('POST', `docs/${id}/owner`, { name: u.name }); }, `${u.name} is in charge of it now.`, ['doc', id]) }, face(u.name), el('span', { className: 'grow' }, el('b', {}, u.name), el('small', {}, ROLE[u.role][2])), ico('forward')))) : empty('people', 'Nobody to hand it to', 'It needs someone who shares or manages.')];
+  },
+  /** Giving access: who, what, until when. It starts from what that person or group has now, so nothing they had is lost unseen. */
+  async give(id, kind, name) {
+    const d = await oneDoc(id), { groups } = await api('GET', 'groups'), known = me.role === 'admin' ? (await api('GET', 'users')).users.filter(u => u.active).map(u => u.name) : [...new Set((await api('GET', 'docs')).docs.flatMap(x => x.people.filter(p => !p.group).map(p => p.name)))];
+    const choices = [...groups.map(g => ({ name: g.name, group: true })), ...known.filter(n => n !== d.owner).map(n => ({ name: n, group: false }))], who = { group: kind === 'group' };
+    const input = el('input', { id: 'who', value: name ?? '', required: true, autocomplete: 'off', placeholder: 'Type a name' }), picks = el('div', { className: 'picks' });
+    const own = tiles('rights', RIGHTS.map(([v, l]) => [v, v, l]), { many: true, small: true }), date = el('input', { type: 'date', name: 'date', 'aria-label': 'The last day' }), offline = el('select', { id: 'offline', name: 'offline' }, OFFLINE.map(([v, l]) => el('option', { value: v }, l)));
+    const ways = tiles('way', WAYS, { chosen: ['read'], onchange: () => fit() }), until = tiles('until', [['', 'forever', 'No end'], ['1', 'clock', '1 day'], ['7', 'clock', '1 week'], ['30', 'calendar', '1 month'], ['date', 'calendar', 'A date']], { small: true, chosen: [''], onchange: () => fit() });
+    const chosen = box => box.querySelector('input:checked')?.value, set = (box, v) => { box.querySelector(`input[value="${v}"]`).checked = true; };
+    const fit = () => { own.hidden = chosen(ways) !== 'own'; date.hidden = chosen(until) !== 'date'; date.required = !date.hidden; };
+    let filled = false;
+    const load = () => {
+      const has = d.people.find(p => !!p.group === who.group && !p.revoked && p.name.toLowerCase() === input.value.trim().toLowerCase()); if (!has && !filled) return; filled = !!has;
+      const r = has?.rights ?? [], way = Object.keys(GIVES).find(w => GIVES[w].length === r.length && GIVES[w].every(x => r.includes(x))) ?? 'own'; set(ways, way); for (const b of own.querySelectorAll('input')) b.checked = r.includes(b.value);
+      if (has?.until) { const u = new Date(has.until), two = n => String(n).padStart(2, '0'); set(until, 'date'); date.value = `${u.getFullYear()}-${two(u.getMonth() + 1)}-${two(u.getDate())}`; } else set(until, '');
+      if (has?.offline && !OFFLINE.some(([n]) => n === has.offline)) offline.append(el('option', { value: has.offline }, count(has.offline, 'hour', 'hours'))); offline.value = String(has?.offline ?? 0); fit();
+    };
+    const offer = () => { const w = input.value.trim().toLowerCase(), l = choices.filter(c => !w || c.name.toLowerCase().includes(w)).slice(0, 12); picks.replaceChildren(...l.map(c => el('button', { type: 'button', className: 'pick', 'aria-pressed': String(c.group === who.group && c.name.toLowerCase() === w), onclick: () => { input.value = c.name; who.group = c.group; offer(); load(); } }, face(c.name, c.group), c.name))); };
+    input.addEventListener('input', () => { who.group = false; offer(); }); input.addEventListener('change', load); offer(); load(); fit();
+    return [head(name ? `What ${name} may do` : 'Add someone', { up: ['doc', id], about: d.title }), el('form', { onsubmit: act(async () => {
+      const v = input.value.trim(), way = chosen(ways), rights = way === 'own' ? [...own.querySelectorAll('input:checked')].map(b => b.value) : GIVES[way], u = chosen(until); let end = null;
+      if (u === 'date') { const [y, m, dd] = date.value.split('-').map(Number); end = endOf(new Date(y, m - 1, dd)); } else if (u) { const x = new Date(); x.setDate(x.getDate() + Number(u)); end = endOf(x); }
+      await api('POST', `docs/${id}/people`, { ...(who.group ? { group: v } : { name: v }), rights, until: end, offline: Number(offline.value) });
+    }, name ? 'Changed.' : 'They can open it now.', ['doc', id]) },
+      name ? null : el('section', { className: 'card' }, el('h2', {}, el('label', { htmlFor: 'who' }, 'Who')), el('span', { className: 'in' }, ico('search'), input), picks),
+      el('section', { className: 'card' }, el('h2', {}, 'What they may do'), ways, own),
+      el('section', { className: 'card' }, el('h2', {}, 'Until when'), until, date),
+      el('details', { className: 'card', open: offline.value !== '0' }, el('summary', {}, 'Without internet'), el('div', { className: 'row' }, ico('offline'), el('label', { htmlFor: 'offline', className: 'grow' }, 'Can be read without internet for'), offline)),
+      go('check', name ? 'Save' : 'Let them open it'))];
+  },
+  async past(id) { const d = await oneDoc(id); return [head('What happened', { up: ['doc', id], about: d.title }), await past(`docs/${id}/log`)]; },
+  async history() { return [head('History'), await past('log')]; },
+
+  /* ---- people */
+  async people() {
+    const { users } = await api('GET', 'users'), box = el('section', { className: 'card' }), draw = (w = '') => box.replaceChildren(...users.filter(u => u.name.toLowerCase().includes(w)).map(u => link(['person', u.id], `line${u.active ? '' : ' faint'}`, face(u.name), el('span', { className: 'grow' }, el('b', {}, u.name, u.name === me.name ? ' (you)' : ''), el('small', {}, u.active ? ROLE[u.role][2] : 'Account is off')), u.second ? tag('phone', 'Phone code') : u.company ? tag('company', 'Company') : null, ico('forward'))));
+    draw(); const s = await api('GET', 'status');
+    return [head('People', { action: link(['add'], 'button go', ico('plus'), el('span', {}, 'Add a person')) }), users.length > 8 ? el('span', { className: 'in' }, ico('search'), el('input', { type: 'search', placeholder: 'Find a name', 'aria-label': 'Find a name', oninput: e => draw(e.target.value.trim().toLowerCase()) })) : null, box,
+      el('section', { className: `card${s.backupProblem || !s.lastBackup ? ' warned' : ''}` }, line(s.backupProblem || !s.lastBackup ? 'warn' : 'save', 'Backup', s.backupProblem ? 'The last one failed' : s.lastBackup ? `Last one ${day(s.lastBackup)}` : 'None yet', ['backup']))];
+  },
+  async backup() {
+    const s = await api('GET', 'status');
+    return [head('Backup', { up: ['people'], about: s.lastBackup ? `Last one ${day(s.lastBackup)}` : 'None yet' }), s.backupProblem ? el('section', { className: 'card warned' }, el('div', { className: 'line' }, ico('warn'), el('span', {}, el('b', {}, 'The last one failed'), el('small', {}, s.backupProblem)))) : null,
+      steps([['computer', 'Go to the server', 'The computer it runs on'], ['save', 'Make the file', 'With the line below'], ['shield', 'Keep it elsewhere', 'Its passphrase apart from it']]),
+      el('section', { className: 'card' }, el('pre', { className: 'paper' }, 'node rights.mjs backup FILE'), el('p', { className: 'soft' }, 'If this server breaks without a backup, no document can ever be opened again.'))];
+  },
+  async add() {
+    return [head('Add a person', { up: ['people'] }), el('form', { onsubmit: act(async f => { await api('POST', 'users', { name: f.get('name'), password: f.get('password'), role: f.get('role') }); }, 'Added. Tell them their name, password and this address.', ['people']) },
+      el('section', { className: 'card' }, field('person', 'Name', { name: 'name', required: true, autocomplete: 'off' }), field('lock', 'First password (10 letters or more)', { name: 'password', type: 'password', required: true, minLength: 10, autocomplete: 'new-password' })),
+      el('section', { className: 'card' }, el('h2', {}, 'What they do here'), tiles('role', ROLES, { chosen: ['reader'] })), go('check', 'Add'))];
+  },
+  async person(id) {
+    const u = (await api('GET', 'users')).users.find(x => x.id === id); if (!u) throw new Error('This account is not here any more.'); const own = u.name === me.name;
+    return [head(u.name, { up: ['people'], face: face(u.name), about: u.active ? `Here since ${day(u.created)}` : 'This account is off' }),
+      el('section', { className: 'card' }, el('h2', {}, 'What they do here'), tiles('role', ROLES, { chosen: [u.role], onchange: async e => { try { await api('PATCH', `users/${id}`, { role: e.target.value }); say(`${u.name}: ${ROLE[e.target.value][2].toLowerCase()} from now on.`); } catch (x) { say(x.message, true); } await show(true); } })),
+      el('section', { className: 'card' }, u.company ? el('div', { className: 'line' }, ico('company'), el('span', { className: 'grow' }, el('b', {}, 'Company account'), el('small', {}, 'Signs in with the company'))) : line('key', 'New password', own ? 'Change your own' : 'When it was forgotten', own ? ['account'] : ['password', id]),
+        company && !u.company ? line('company', 'Company sign-in', 'Make a link that joins the two', () => joinLink(u)) : null,
+        u.second && !own ? line('phone', 'Phone lost', 'Take the phone code off', act(async () => { if (!await sure('phone', `Take ${u.name}'s phone code off?`, `Only when you are sure it is ${u.name} who asks.`, 'Take off')) return false; await api('PATCH', `users/${id}`, { second: false }); }, `${u.name} can set up a new phone now.`)) : null,
+        line('computer', 'Devices', 'Shut out one that was lost', ['devices', id])),
+      el('section', { className: 'card' }, toggle('power', 'Account is on', 'Off signs them out and keeps them out', !!u.active, async v => { if (!v && !await sure('power', `Turn ${u.name} off?`, 'They are signed out and cannot sign in.', 'Turn off')) return; await api('PATCH', `users/${id}`, { active: v }); say(v ? `${u.name} can sign in again.` : `${u.name} is out.`); }))];
+  },
+  async password(id) {
+    const u = (await api('GET', 'users')).users.find(x => x.id === id); if (!u) throw new Error('This account is not here any more.');
+    return [head('New password', { up: ['person', id], about: `For ${u.name}` }), el('form', { className: 'card narrow', onsubmit: act(f => api('PATCH', `users/${id}`, { password: f.get('password') }), `Saved. ${u.name} is signed out and needs it now.`, ['person', id]) }, field('lock', 'Password (10 letters or more)', { name: 'password', type: 'password', required: true, minLength: 10, autocomplete: 'new-password' }), go('check', 'Save'))];
+  },
+  async devices(id) {
+    const l = (await api('GET', id ? `users/${id}/devices` : 'devices')).devices;
+    return [head('Devices', { up: id ? ['person', id] : ['account'], about: 'Lost one? Shut it out and change the password.' }), l.length ? el('section', { className: 'card' }, l.map(d => el('div', { className: `line who${d.off ? ' faint' : ''}` }, ico(/browser/i.test(d.label) ? 'web' : /phone|android|ios/i.test(d.label) ? 'phone' : 'computer'), el('span', { className: 'grow' }, el('b', {}, d.label), el('small', {}, d.off ? 'Shut out' : `Last used ${day(d.last)}, ${clock(d.last)}`)),
+      btn(d.off ? 'unlock' : 'lock', d.off ? 'Let in again' : 'Shut out', act(() => api('POST', 'devices', { user: id, id: d.id, off: !d.off }), d.off ? 'Let in again.' : 'Shut out.'))))) : empty('computer', 'No device yet', 'One shows here after a document was opened on it.')];
+  },
+
+  /* ---- groups */
   async groups() {
     const { groups } = await api('GET', 'groups');
-    return [el('h1', {}, 'Groups'),
-      el('form', { className: 'card row', onsubmit: act(f => api('POST', 'groups', { name: f.get('name') }), 'Group added.') }, el('input', { name: 'name', required: true, placeholder: 'Name of the group', 'aria-label': 'Name of the group', className: 'grow', autocomplete: 'off' }), el('button', { className: 'go' }, 'Add')),
-      ...groups.map(g => el('section', { className: 'card' },
-        el('div', { className: 'row' }, el('h2', { className: 'grow' }, g.name), el('button', { onclick: act(async () => { if (!confirm(`Remove the group "${g.name}"? People who have access only through it lose it.`)) return false; await api('DELETE', `groups/${g.id}`); }, 'Group removed.') }, 'Remove group')),
-        g.members.length ? table(['Person', ''], g.members.map(n => [n, el('button', { onclick: act(() => api('POST', `groups/${g.id}/members`, { name: n, on: false }), `${n} is out of the group.`) }, 'Take out')])) : el('p', { className: 'soft' }, 'Nobody is in it yet.'),
-        el('form', { className: 'row', onsubmit: act(f => api('POST', `groups/${g.id}/members`, { name: f.get('name'), on: true }), 'Added to the group.') }, el('input', { name: 'name', required: true, placeholder: 'Name of the person', 'aria-label': 'Name of the person', className: 'grow' }), el('button', { className: 'go' }, 'Put in'))))];
+    return [head('Groups', { about: 'Share with many people at once.' }), el('form', { className: 'card row', onsubmit: act(async (f, form) => { await api('POST', 'groups', { name: f.get('name') }); form.reset(); }, 'Added. Press it to put people in.') }, el('span', { className: 'in grow' }, ico('group'), el('input', { name: 'name', required: true, placeholder: 'Name of a new group', 'aria-label': 'Name of a new group', autocomplete: 'off' })), go('plus', 'Add')),
+      groups.length ? el('section', { className: 'card' }, groups.map(g => link(['group', g.id], 'line', face(g.name, true), el('span', { className: 'grow' }, el('b', {}, g.name), el('small', {}, count(g.members.length, 'person', 'people'))), faces(g.members.map(name => ({ name }))), ico('forward')))) : empty('group', 'No groups yet', 'For example a class, a team or your family.')];
   },
-  async log() { return [el('h1', {}, 'History'), await past('log')]; },
+  async group(id) {
+    const g = (await api('GET', 'groups')).groups.find(x => x.id === id); if (!g) throw new Error('This group is not here any more.');
+    const { users } = await api('GET', 'users'), picks = el('div', { className: 'picks' }), put = (name, on) => act(() => api('POST', `groups/${id}/members`, { name, on }), on ? `${name} is in.` : `${name} is out.`);
+    const rest = users.filter(u => u.active && !g.members.includes(u.name)), draw = (w = '') => picks.replaceChildren(...rest.filter(u => u.name.toLowerCase().includes(w)).slice(0, 24).map(u => el('button', { type: 'button', className: 'pick', onclick: put(u.name, true) }, face(u.name), u.name, ico('plus')))); draw();
+    return [head(g.name, { up: ['groups'], face: face(g.name, true), about: count(g.members.length, 'person', 'people') }),
+      g.members.length ? el('section', { className: 'card' }, g.members.map(n => el('div', { className: 'line who' }, face(n), el('b', { className: 'grow' }, n), btn('close', 'Take out', put(n, false))))) : null,
+      el('section', { className: 'card' }, el('h2', {}, 'Put someone in'), rest.length > 24 ? el('span', { className: 'in' }, ico('search'), el('input', { type: 'search', placeholder: 'Find a name', 'aria-label': 'Find a name', oninput: e => draw(e.target.value.trim().toLowerCase()) })) : null, rest.length ? picks : el('p', { className: 'soft' }, 'Everyone is in it.')),
+      el('section', { className: 'card' }, line('trash', 'Remove this group', 'Its people stay', act(async () => { if (!await sure('trash', `Remove ${g.name}?`, 'People who can open something only through it no longer can.', 'Remove')) return false; await api('DELETE', `groups/${id}`); }, 'Group removed.', ['groups'])))];
+  },
+
+  /* ---- one's own account */
+  async account() {
+    const s = me.company ? null : await api('GET', 'second');
+    return [head(me.name, { face: face(me.name), about: ROLE[me.role][3] }), s && !s.on ? el('section', { className: 'card' }, line('phone', 'Make it safer', 'Add a code from your phone', ['phone'])) : null,
+      el('section', { className: 'card' }, s?.on ? line('phone', 'Phone code is on', `${s.left} of 10 paper codes left`, ['phone']) : null, me.company ? el('div', { className: 'line' }, ico('company'), el('b', {}, 'You sign in with your company account')) : line('key', 'Change password', '', ['mypassword']), line('computer', 'My devices', 'Shut out one that was lost', ['devices']), line('out', 'Sign out', '', async () => { await api('POST', 'logout').catch(() => {}); signedOut(); say(''); }))];
+  },
+  async mypassword() {
+    return [head('Change password', { up: ['account'] }), el('form', { className: 'card narrow', onsubmit: act(async f => { await api('POST', 'password', { old: f.get('old'), password: f.get('password') }); signedOut(); }, 'Changed. Sign in with the new one.') }, field('lock', 'Password now', { name: 'old', type: 'password', required: true, autocomplete: 'current-password' }), field('key', 'New one (10 letters or more)', { name: 'password', type: 'password', required: true, minLength: 10, autocomplete: 'new-password' }), go('check', 'Change'))];
+  },
+  /** The second step: off, being set up, or on. */
+  async phone() {
+    const s = await api('GET', 'second'), up = s.must ? undefined : ['account'], draw = (title, about, ...kids) => { say(''); main.replaceChildren(head(title, { up, about }), ...kids); scrollTo(0, 0); };
+    const send = (path, then) => async e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), b = e.submitter; if (b) b.disabled = true; try { await then(await api('POST', `second/${path}`, f)); } catch (x) { say(x.message, true); if (b) b.disabled = false; } };
+    const code = () => field('key', 'Code from your phone', { id: 'code', name: 'code', required: true, autocomplete: 'one-time-code', maxLength: 20, className: 'code' });
+    if (s.on) return [head('Phone code is on', { up, about: 'Signing in asks for a code from your phone.' }), el('section', { className: 'card narrow' }, el('b', {}, 'Paper codes left'), el('progress', { max: 10, value: s.left, 'aria-label': `${s.left} of 10 left` }), el('p', { className: 'soft' }, `${s.left} of 10. ${s.needed ? 'New phone? ' : 'New phone, or fewer than you like? '}Take it off and set it up again.`)), el('form', { className: 'card narrow', onsubmit: send('off', async () => { await start(); say('Taken off.'); }) }, code(), btn('close', 'Take it off', e => e.currentTarget.form.requestSubmit()))];
+    const codes = l => draw('Keep these on paper', 'No phone with you? Each code signs you in once. They are not shown again.', el('section', { className: 'card narrow' }, el('pre', { className: 'paper two' }, l.join('\n')), el('div', { className: 'two' }, btn('print', 'Print', () => print()), btn('check', 'I have them', async () => { me.setUp = false; await start(); say('Phone code is on.'); }, 'go'))));
+    const scan = v => draw('Scan this', 'In your authenticator app, add an account and point the camera here.', el('form', { className: 'card narrow', onsubmit: send('confirm', r => codes(r.codes)) }, qrPicture(v.address), el('details', {}, el('summary', {}, 'I cannot scan'), el('p', { className: 'soft' }, 'Type this in the app:'), el('p', { className: 'key' }, v.secret.match(/.{4}/g).join(' '))), code(), go('check', 'Turn on')));
+    return [head('Add a phone code', { up, about: s.must ? 'This server asks everyone like you for it.' : 'Even with your password, nobody else gets in.' }), steps([['lock', 'Your password', 'As always'], ['phone', '6 digits', 'From an app on your phone'], ['check', 'You are in', 'And only you']]),
+      el('form', { className: 'card narrow', onsubmit: send('start', scan) }, field('lock', 'Your password', { name: 'password', type: 'password', required: true, autocomplete: 'current-password' }), go('forward', 'Set it up'))];
+  },
 };
-const entries = l => table(['When', 'Who', 'What', 'About'], l.map(x => [time(x.at), x.who, x.what, [x.title, x.about?.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/, s => day(Date.parse(s)))].filter((v, i, a) => v && a.indexOf(v) === i).join(': ')]));
-/** A history, newest first, 500 lines at a time. */
+async function joinLink(u) {
+  if (!await sure('company', `Join ${u.name} to a company account?`, 'Whoever opens the link and signs in gets this account. Its password stops working.', 'Make the link')) return;
+  try { const { url } = await api('POST', `users/${u.id}/company`, {}); say(''); main.replaceChildren(head('Send this link', { up: ['person', u.id], about: `To ${u.name} only. It works once, for 7 days.` }), el('section', { className: 'card' }, el('input', { value: url, readOnly: true, 'aria-label': 'The link', className: 'wide', onfocus: e => e.target.select() }))); } catch (x) { say(x.message, true); }
+}
+
+/* ---- what happened, in plain sentences with a picture */
+const DID = { opened: ['read', 'opened it'], protected: ['lock', 'protected it'], refused: ['close', 'was refused'], 'access given': ['plus', 'gave access'], 'access taken away': ['close', 'took access away'], 'closed to everyone': ['lock', 'closed it to everyone'], 'opened again': ['unlock', 'let people in again'], 'handed over': ['send', 'handed it over'],
+  'signed in': ['person', 'signed in'], 'sign-in refused': ['warn', 'could not sign in'], 'account added': ['plus', 'added an account'], 'account changed': ['edit', 'changed an account'], 'second step on': ['phone', 'turned the phone code on'], 'second step off': ['phone', 'turned the phone code off'], 'second step refused': ['warn', 'typed a wrong phone code'], 'device shut out': ['lock', 'shut a device out'], 'device let in again': ['unlock', 'let a device in again'],
+  'group added': ['group', 'added a group'], 'group removed': ['trash', 'removed a group'], 'put in a group': ['group', 'put someone in a group'], 'taken out of a group': ['group', 'took someone out of a group'], 'backup made': ['save', 'made a backup'], 'backup failed': ['warn', 'could not make a backup'], "reader's name on the pages": ['name', 'put names on the pages'], 'no name on the pages': ['name', 'took names off the pages'], 'own password changed': ['key', 'changed their password'], 'password change refused': ['warn', 'could not change their password'] };
+function entries(l, last = '') {
+  return l.flatMap(x => {
+    const d = day(x.at), [icon, words] = DID[x.what] ?? ['clock', x.what], about = [x.title, x.about?.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/, s => day(Date.parse(s)))].filter((v, i, a) => v && a.indexOf(v) === i).join(': '), top = d !== last; last = d;
+    return [top ? el('h2', { className: 'day' }, d === day(Date.now()) ? 'Today' : d) : null, el('div', { className: 'line' }, ico(icon), el('span', { className: 'grow' }, el('b', {}, x.who ?? 'Someone'), ` ${words}`, about ? el('small', {}, about) : null), el('time', { className: 'soft' }, clock(x.at)))].filter(Boolean);
+  });
+}
+/** Newest first, 500 lines at a time. */
 async function past(path, changes = false) {
   const get = async before => (await api('GET', `${path}?changes=${changes ? 1 : 0}${before ? `&before=${before}` : ''}`)).log;
-  let log = await get(); const card = el('section', { className: 'card' }), list = el('div'), more = el('button', { hidden: log.length < 500, onclick: async () => { more.disabled = true; try { const next = await get(log.at(-1).id); log = next.length ? next : log; list.append(entries(next)); more.hidden = next.length < 500; } catch (x) { say(x.message, true); } finally { more.disabled = false; } } }, 'Older');
-  list.append(entries(log));
-  card.append(el('div', { className: 'row' }, el('button', { onclick: async () => { try { card.replaceWith(await past(path, !changes)); } catch (x) { say(x.message, true); } } }, changes ? 'Show everything' : 'Only changes to access and accounts')), list, more);
-  return card;
+  let log = await get(); const list = el('div'), box = el('section', { className: 'card' });
+  const more = btn('clock', 'Older', async () => { more.disabled = true; try { const next = await get(log.at(-1).id); list.append(...entries(next, day(log.at(-1).at))); if (next.length) log = next; more.hidden = next.length < 500; } catch (x) { say(x.message, true); } finally { more.disabled = false; } }); more.hidden = log.length < 500;
+  const other = v => async () => { if (v === changes) return; try { box.replaceWith(await past(path, v)); } catch (x) { say(x.message, true); } }, half = (text, v) => el('button', { type: 'button', 'aria-pressed': String(v === changes), onclick: other(v) }, text);
+  list.append(...(log.length ? entries(log) : [empty('clock', 'Nothing yet')])); box.append(el('div', { className: 'halves', role: 'group', 'aria-label': 'What to show' }, half('Everything', false), half('Only changes', true)), list, more); return box;
 }
-async function joinLink(u) {
-  if (!confirm(`Make a link for ${u.name}? Whoever opens it and signs in with a company account gets this account, and its password stops working.`)) return;
-  try { const { url } = await api('POST', `users/${u.id}/company`, {}); back(`Company sign-in for ${u.name}`, el('section', { className: 'card' }, el('p', {}, `Send this link to ${u.name} only. It works once, for 7 days.`), el('input', { value: url, readOnly: true, 'aria-label': 'The link', className: 'link', onfocus: e => e.target.select() }))); } catch (x) { say(x.message, true); }
-}
-async function history(d) {
-  try { const log = await past(`docs/${d.id}/log`); say(''); main.replaceChildren(el('div', { className: 'row' }, el('button', { onclick: () => show() }, 'Back'), el('h1', { className: 'grow' }, d.title)), log); }
-  catch (x) { say(x.message, true); }
-}
-const back = (title, ...kids) => { say(''); main.replaceChildren(el('div', { className: 'row' }, el('button', { onclick: () => show() }, 'Back'), el('h1', { className: 'grow' }, title)), ...kids); };
-const secret = (name, label, auto) => [el('label', { htmlFor: name }, label), el('input', { id: name, name, type: 'password', required: true, minLength: name === 'old' ? 1 : 10, autocomplete: auto })];
-function newPassword(u) {
-  back(`New password for ${u.name}`, el('form', { className: 'card signin', onsubmit: act(f => api('PATCH', `users/${u.id}`, { password: f.get('password') }), `${u.name} has a new password and is signed out.`) }, ...secret('password', 'Password, 10 letters or more', 'new-password'), el('button', { className: 'go' }, 'Save')));
-}
-async function devices(u) {
-  const own = u.name === me.name;
+
+/* ---- drawing a screen */
+let drawn = '';
+async function show(quiet = false) {
+  const mine = ++turn, [name, ...rest] = me.setUp ? ['phone'] : at(), page = Object.hasOwn(PAGES, name) ? name : 'home', wait = setTimeout(() => document.body.classList.add('busy'), 250);
   try {
-    const { devices: l } = await api('GET', own ? 'devices' : `users/${u.id}/devices`);
-    back(`Devices of ${u.name}`, el('section', { className: 'card' }, el('p', { className: 'soft' }, 'Shutting a device out signs it out. If it is lost, change the password too: someone who knows it could sign in again.'), l.length ? table(['Device', 'Last used', 'Access', ''], l.map(d => [d.label, time(d.last), d.off ? 'Shut out' : 'On',
-      el('button', { onclick: async () => { try { await api('POST', 'devices', { user: own ? undefined : u.id, id: d.id, off: !d.off }); await devices(u); } catch (x) { say(x.message, true); } } }, d.off ? 'Let in again' : 'Shut out')])) : 'No device yet.'));
-  } catch (x) { say(x.message, true); }
-}
-/** The person's own second step: off, being set up, or on. */
-async function second() {
-  try {
-    const s = await api('GET', 'second'), title = 'Phone code', to = kids => { back(title, el('section', { className: 'card signin' }, ...kids)); if (s.must) main.querySelector('button').hidden = true; };
-    const go = (path, then) => async e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), b = e.submitter; if (b) b.disabled = true; try { await then(await api('POST', `second/${path}`, f)); } catch (x) { say(x.message, true); if (b) b.disabled = false; } };
-    const code = () => [el('label', { htmlFor: 'code' }, 'Code from your phone'), el('input', { id: 'code', name: 'code', required: true, autocomplete: 'one-time-code', maxLength: 20 })];
-    if (s.on) return to([el('p', {}, `On. Signing in asks for a code from your phone. ${s.left} of 10 codes on paper are left.`), s.needed ? el('p', { className: 'soft' }, 'This server asks for it. For a new phone, take it off and set it up again.') : '', el('form', { onsubmit: go('off', async () => { await second(); say('Taken off.'); }) }, ...code(), el('button', {}, 'Take it off'))]);
-    const codes = l => { to([el('h2', {}, 'It is on. Keep these codes'), el('p', {}, 'Each one signs you in once when you do not have your phone. Print them or write them down. They are not shown again.'), el('pre', { className: 'paper' }, l.join('\n')), el('button', { onclick: () => print() }, 'Print'), el('button', { className: 'go', onclick: () => { page = 'docs'; start().catch(x => say(x.message, true)); } }, 'I have them')]); main.querySelector('button').hidden = true; };
-    const scan = v => to([el('h2', {}, 'Scan this with your phone'), el('p', {}, 'Open an authenticator app and add an account.'), qrPicture(v.address), el('details', {}, el('summary', {}, 'Type it instead'), el('p', { className: 'key' }, v.secret.match(/.{4}/g).join(' '))), el('form', { onsubmit: go('confirm', r => codes(r.codes)) }, ...code(), el('button', { className: 'go' }, 'Turn on'))]);
-    to([el('p', {}, s.must ? 'This server asks for a second step. After your password you type a code from your phone.' : 'After your password you type a code from your phone. Someone who learns your password still cannot sign in.'), el('form', { onsubmit: go('start', scan) }, ...secret('password', 'Your password', 'current-password').map(x => { if (x.minLength > 0) x.minLength = 1; return x; }), el('button', { className: 'go' }, 'Set it up'))]);
-    if (s.must) say('Set up your phone code to go on.');
-  } catch (x) { say(x.message, true); }
-}
-function account() {
-  back(me.name, me.company ? '' : el('p', {}, el('button', { onclick: second }, 'Phone code')), me.company ? el('p', { className: 'card' }, 'You sign in with your company account.') : el('form', { className: 'card signin', onsubmit: async e => {
-    e.preventDefault(); const f = new FormData(e.target);
-    try { await api('POST', 'password', { old: f.get('old'), password: f.get('password') }); signedOut(); say('Password changed. Sign in with the new one.'); } catch (x) { say(x.message, true); }
-  } }, ...secret('old', 'Old password', 'current-password'), ...secret('password', 'New password, 10 letters or more', 'new-password'), el('button', { className: 'go' }, 'Change password')), el('button', { onclick: () => devices(me) }, 'My devices'));
-}
-async function show() {
-  const kids = await PAGES[page]();
-  main.replaceChildren(...kids);
-  document.querySelectorAll('[data-page]').forEach(b => { if (b.dataset.page === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    let kids; try { kids = await PAGES[page](...rest); } catch (x) { if (mine !== turn || !me) return; kids = [head('This did not work', { up: ['home'] }), empty('warn', x.message, '', btn('back', 'Try again', () => show()))]; }
+    if (mine !== turn || !me) return;
+    const here = location.hash; main.replaceChildren(...kids.filter(Boolean)); if (here !== drawn && !quiet) { scrollTo(0, 0); say(''); } drawn = here;
+    for (const a of document.querySelectorAll('nav a')) if (a.dataset.page === (UNDER[page] ?? page)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  } finally { clearTimeout(wait); if (mine === turn) document.body.classList.remove('busy'); }
 }
 async function start() {
-  me = await api('GET', 'me'); page = 'docs';
-  if (me.setUp) { $('header').hidden = true; await second(); return; }
-  $('header').hidden = false; $('#me').textContent = me.name;
-  document.querySelectorAll('[data-admin]').forEach(b => { b.hidden = me.role !== 'admin'; });
+  me = await api('GET', 'me'); $('header').hidden = !!me.setUp;
+  $('nav').replaceChildren(...NAV.filter(n => may(n[3])).map(([page, icon, text]) => { const a = link([page], '', ico(icon), el('span', {}, text)); a.dataset.page = page; return a; }));
+  $('#me').replaceChildren(face(me.name), el('span', {}, me.name)); $('#me').setAttribute('aria-label', `Your account, ${me.name}`);
   await show();
 }
-document.querySelectorAll('[data-page]').forEach(b => b.addEventListener('click', () => { page = b.dataset.page; say(''); show().catch(x => say(x.message, true)); }));
-$('#me').addEventListener('click', account);
-$('#out').addEventListener('click', async () => { await api('POST', 'logout').catch(() => {}); signedOut(); say(''); });
+addEventListener('hashchange', () => { if (me) show(); });
 /* (back from the company sign-in: the ticket is used once and taken out of the address) */
 const ticket = /^#ticket=([\w-]{43})$/.exec(location.hash)?.[1], said = saidInAddress(), company = (await fetch('/api/about').then(r => r.json()).catch(() => ({}))).sso;
-if (ticket || said) window.history.replaceState(null, '', '/');
+if (ticket || said) history.replaceState(null, '', '/');
 if (ticket) try { const v = await api('POST', 'sso/finish', { ticket }); token = v.token; sessionStorage.setItem('rights', token); } catch (x) { say(x.message, true); }
-if (said) say(said, true);
 if (token) start().catch(x => { if (token) signedOut(); say(x.message, true); }); else signIn();
+if (said) say(said, true);

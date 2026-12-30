@@ -5,15 +5,15 @@ import { createServer as secure } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { Refused } from './store.mjs';
 
-const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', wasm: 'application/wasm' };
-const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ['/sso', 'sso.html'], ...['sso.js', 'admin.js', 'said.js', 'code.js', 'qr.js', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm'].map(f => [`/${f}`, f])]
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', wasm: 'application/wasm' };
+const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ['/sso', 'sso.html'], ...['sso.js', 'admin.js', 'said.js', 'code.js', 'qr.js', 'ui.js', 'logo.svg', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm'].map(f => [`/${f}`, f])]
   .map(([path, file]) => [path, { type: TYPES[file.split('.').pop()], body: readFileSync(new URL(`../page/${file}`, import.meta.url)),
     /* (the reader needs WebAssembly, and its engine is large and changes only with the server's version) */
-    ...(path === '/view' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } : {}),
+    ...(path === '/view' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } : {}),
     ...(file.startsWith('pdfium/') ? { 'Cache-Control': 'private, max-age=86400' } : {}) }]));
 const HEADERS = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const MAX_BODY = 256 * 1024;
@@ -108,7 +108,7 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
     if (is('POST', /^\/api\/groups$/)) { admin(me); return store.addGroup(me, (await body()).name); }
     if ((m = is('DELETE', /^\/api\/groups\/([\w-]{36})$/))) { admin(me); store.removeGroup(me, m[1]); return {}; }
     if ((m = is('POST', /^\/api\/groups\/([\w-]{36})\/members$/))) { admin(me); store.member(me, m[1], await body()); return {}; }
-    if (is('GET', /^\/api\/docs$/)) { author(me); const s = new URL(req.url, 'http://x').searchParams; return store.docs(me, { after: s.get('after'), find: s.get('find') }); }
+    if (is('GET', /^\/api\/docs$/)) { author(me); const s = new URL(req.url, 'http://x').searchParams; return store.docs(me, { after: s.get('after'), find: s.get('find'), id: s.get('id') }); }
     if (is('POST', /^\/api\/docs$/)) { author(me); return store.addDoc(me, await body()); }
     if ((m = is('PATCH', /^\/api\/docs\/([\w-]{36})$/))) { author(me); store.changeDoc(me, m[1], await body()); return {}; }
     if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/people$/))) { author(me); store.grant(me, m[1], await body()); return {}; }

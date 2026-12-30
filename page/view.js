@@ -4,11 +4,10 @@
 import { sealedIn, unseal } from '/sealed.js';
 import { saidInAddress } from '/said.js';
 import { signInForm } from '/code.js';
-const $ = s => document.querySelector(s), main = $('main');
+import { $, btn, el, howToRead, ico, say } from '/ui.js';
+const main = $('main');
 let token = sessionStorage.getItem('rights'), open = null, turn = 0, zoom = 1, pdfium = null;
 
-function el(tag, props = {}, ...kids) { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) { if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e) e[k] = v; else e.setAttribute(k, v); } e.append(...kids); return e; }
-const say = (text, bad = false) => { const s = $('#said'); s.textContent = text; s.className = bad ? 'bad' : ''; s.hidden = !text; };
 class Refused extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code; } }
 async function api(path, body) {
   let r;
@@ -126,15 +125,17 @@ const signedOut = () => { turn++; token = null; sessionStorage.removeItem('right
 function signIn() {
   $('header').hidden = true; main.className = '';
   /* (an account that still has to set up its phone code does that on the other page, which has the same session) */
-  signInForm({ el, title: 'Read a document', send: v => api('login', v), say, company, to: '/sso/start?to=view', done: v => { token = v.token; sessionStorage.setItem('rights', token); if (v.setUp) location.href = '/'; else choose(); } });
+  signInForm({ title: 'Read a document', about: 'Sign in with the name you were given.', send: v => api('login', v), say, company, to: '/sso/start?to=view', done: v => { token = v.token; sessionStorage.setItem('rights', token); if (v.setUp) location.href = '/'; else choose(); } });
 }
 function choose() {
   $('header').hidden = false; for (const b of ['less', 'more', 'close']) $(`#${b}`).hidden = true;
   $('#title').textContent = document.title = 'Read a document'; $('#where').textContent = ''; main.className = '';
   const pick = el('input', { type: 'file', accept: '.pdf,application/pdf', hidden: true, onchange: () => { if (pick.files[0]) read(pick.files[0]); } });
-  main.replaceChildren(el('section', { className: 'drop' }, el('p', {}, 'Choose the protected PDF you were sent.'), el('button', { className: 'go', onclick: () => pick.click() }, 'Choose a file'), el('p', { className: 'soft' }, 'It is opened on this device and not sent to the server.'), pick));
+  main.replaceChildren(el('section', { className: 'empty drop' }, el('span', { className: 'big' }, ico('doc')), el('h1', {}, 'Open the file you were sent'), el('p', { className: 'soft' }, 'Drop it here, or choose it.'), btn('search', 'Choose a file', () => pick.click(), 'go'), pick),
+    howToRead());
 }
 for (const t of ['dragover', 'drop', 'dragleave']) document.addEventListener(t, e => { e.preventDefault(); document.querySelector('.drop')?.classList.toggle('over', t === 'dragover'); if (t === 'drop' && token && !open && e.dataTransfer?.files[0]) read(e.dataTransfer.files[0]); });
+for (const [id, icon, text] of [['less', 'minus'], ['more', 'plus'], ['close', 'close', 'Close'], ['out', 'out', 'Sign out']]) { $(`#${id}`).replaceChildren(ico(icon), ...(text ? [el('span', {}, text)] : [])); if (text) $(`#${id}`).setAttribute('aria-label', text); }
 const resize = by => { if (!open) return; const y = scrollY / document.body.scrollHeight; zoom = Math.min(3, Math.max(.5, zoom * by)); show(); scrollTo(0, y * document.body.scrollHeight); };
 $('#less').addEventListener('click', () => resize(1 / 1.25)); $('#more').addEventListener('click', () => resize(1.25));
 $('#close').addEventListener('click', () => { say(''); closeDoc(); });

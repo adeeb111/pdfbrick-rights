@@ -4,17 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Read a document</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/admin.css">
 <link rel="stylesheet" href="/view.css">
 </head>
 <body>
 <header hidden>
+  <a class="brand" href="/#home"><img src="/logo.svg" alt="Home" width="30" height="30"></a>
   <strong id="title">Read a document</strong>
   <span id="where" class="soft"></span>
   <span class="grow"></span>
-  <button id="less" aria-label="Smaller">−</button><button id="more" aria-label="Larger">+</button>
-  <button id="close">Close document</button>
-  <button id="out">Sign out</button>
+  <button id="less" class="round" aria-label="Smaller"></button><button id="more" class="round" aria-label="Larger"></button>
+  <button id="close"></button>
+  <button id="out"></button>
 </header>
 <p id="said" role="status" hidden></p>
 <main></main>
