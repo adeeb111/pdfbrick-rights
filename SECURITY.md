@@ -16,7 +16,14 @@ Use **Security, Report a vulnerability** on GitHub if it is offered there. Other
 | Passwords | scrypt (N 65536), each with its own salt. Five wrong ones for a name, or 30, make that address wait. |
 | Second step | Six digits from a phone (RFC 6238), when the person turns it on or the server asks for it. A code works once. Ten wrong ones make the account wait 15 minutes. The secret is under the master key; of the codes on paper only hashes are kept. |
 | Sessions | 256 random bits, 12 hours. Only a hash is stored. Sent in a header, never in a cookie. |
+| Assistants | A key of 256 random bits, at most one year. Only a hash is stored. It works only under `/api/assistant/`, and a session does not work there. |
 | Backups | AES-256-GCM, key from the passphrase with scrypt (N 131072). |
+
+## What an assistant can never do
+
+An assistant (an AI or a script with a key of its own) can ask only for what is in one list in `src/parts/assistants.mjs`. Whatever is chosen on the screen, that list has no way to get a document's key or open a document, to touch passwords, phone codes, roles, accounts, other assistants, company sign-in or backups, to lift a lockdown, to hand over a document, or to say yes to a suggestion. It can do no more than the person who made it can at that moment: when their account is off, or can only read, it stops at once. A suggestion cannot be changed after it was made; a yes needs a person who is signed in and in charge of every document in it, and it counts only for what they saw. What an assistant wrote is always shown as its own words; the steps and numbers come from the server.
+
+What remains: an assistant can be talked into a bad suggestion by a title or message somebody typed. So read the numbers before you say yes, and give it only the documents it needs. A new password does not switch assistants off: look through the list if someone else had yours.
 
 ## Who has to be trusted
 

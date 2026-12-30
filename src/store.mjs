@@ -49,8 +49,8 @@ const NOBODY = await hashPassword(randomBytes(16).toString('hex'));
 
 /** Names are the same whatever the case of their letters, in every alphabet (the database itself knows only A to Z). */
 const folded = name => name.normalize('NFKC').trim().toLowerCase();
-/** What the history calls the server itself, and how it writes a group: no account may be named so. */
-const RESERVED = /^(this computer$|group\s)/;
+/** What the history calls the server itself, and how it writes a group and an assistant (parts/assistants.mjs): no account may be named so. */
+const RESERVED = /^(this computer$|group\s)|\(\s*assistant\s+of\b/;
 
 /** `make`: only starting the server and adding its first admin may begin a new one. Any other command in the wrong folder must say so. */
 /** Stands in a data folder while a backup is being put there (backup.mjs). */
@@ -140,7 +140,18 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     if (!d || (me.role !== 'admin' && d.owner !== me.id)) throw new Refused(404, 'not-found', 'There is no such document.');
     return d;
   };
-  const together = work => { db.exec('BEGIN IMMEDIATE'); try { const out = work(); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; } };
+  let trying = false;
+  const nested = work => { db.exec('SAVEPOINT inner_step'); try { const out = work(); db.exec('RELEASE inner_step'); return out; } catch (e) { db.exec('ROLLBACK TO inner_step; RELEASE inner_step'); throw e; } };
+  /** Does the work as if for real, gives back what it found out, and undoes every change, also when it fails: for showing
+   *  what would happen. `together` inside it saves nothing. The work must not wait for anything: what came after would be real. */
+  const rehearse = work => {
+    if (trying) throw new Error('One rehearsal at a time.');
+    db.exec('BEGIN IMMEDIATE'); trying = true;
+    try { const out = work(); if (typeof out?.then === 'function') throw new Error('A rehearsal cannot wait.'); return out; } finally { trying = false; db.exec('ROLLBACK'); }
+  };
+  const together = work => { if (trying) return nested(work); db.exec('BEGIN IMMEDIATE'); try { const out = work(); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; } };
+  /** Several changes that each use `together`, saved as one: all of them or none. It must not wait for anything either. */
+  const allTogether = work => together(() => { const was = trying; trying = true; try { const out = work(); if (typeof out?.then === 'function') throw new Error('This cannot wait.'); return out; } finally { trying = was; } });
   /** Gives a person, or a whole group, access to a document. */
   const setGrant = (doc, p) => {
     if (p?.group !== undefined) {
@@ -240,7 +251,7 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
   /* ---- the parts, each with what it needs of the core and nothing it could go around */
   /** A newer version of a document (collections.mjs): each part copies what it keeps about the old one, so nothing it had shut opens again. */
   const carry = (from, to) => { for (const p of parts) p.carry?.({ from, to }); };
-  const core = { q, now, log, together, person, again, groupOf, managed, cleanName, folded, people, setGrant, checkRights, checkUntil, checkOffline, decide, carry, meta, setMeta, seal, unseal, bad, Refused, RIGHTS };
+  const core = { q, now, log, together, rehearse, allTogether, mustSet, newName, person, again, groupOf, managed, cleanName, folded, people, setGrant, checkRights, checkUntil, checkOffline, decide, carry, meta, setMeta, seal, unseal, bad, Refused, RIGHTS };
   parts.push(...PARTS.map(p => ({ name: p.name, ...p.make?.(core) })));
 
   return {
@@ -514,7 +525,7 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     /** Why the last automatic backup failed, shown to admins until one works. */
     backupProblem(why) { if (why && why !== meta('backup-problem')) log('this computer', 'backup failed', null, why); setMeta('backup-problem', why ?? ''); },
     backedUp(at = now()) { setMeta('backup', at); log('this computer', 'backup made'); },
-    endSessions() { q('DELETE FROM sessions').run(); log('this computer', 'restored from a backup'); },
+    endSessions() { q('DELETE FROM sessions').run(); for (const p of parts) p.restored?.(); log('this computer', 'restored from a backup'); },
     /** Reads every document key once; how many there are. */
     checkKeys() { const all = q('SELECT id, key FROM docs').all(); for (const d of all) if (unseal(d.id, d.key).length !== 32) throw new Error('A document key is damaged.'); for (const u of q('SELECT * FROM users WHERE code IS NOT NULL').all()) secretOf(u); return all.length; },
     /** A new master key: every document key is written again under it. Documents and licences stay as they are. */
@@ -536,7 +547,7 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     },
     /** 500 at a time, from `before` back. `changes`: without what was opened, refused and signed in, so many of those cannot hide who was given access. */
     log(me, doc, { before, changes } = {}) {
-      const from = Number.isSafeInteger(before) ? before : Number.MAX_SAFE_INTEGER, only = changes ? "AND what NOT IN ('opened', 'refused', 'signed in', 'signed in with the company account', 'signed in with a code on paper', 'sign-in refused', 'second step refused', 'password change refused')" : '';
+      const from = Number.isSafeInteger(before) ? before : Number.MAX_SAFE_INTEGER, only = changes ? "AND what NOT IN ('opened', 'refused', 'signed in', 'signed in with the company account', 'signed in with a code on paper', 'looked things up', 'sign-in refused', 'second step refused', 'password change refused')" : '';
       if (doc) { const d = managed(me, doc); return q(`SELECT id, at, who, what, about FROM log WHERE doc = ? AND id < ? ${only} ORDER BY id DESC LIMIT 500`).all(d.id, from); }
       if (me.role !== 'admin') throw new Refused(403, 'admin-only', 'Only an admin can do this.');
       return q(`SELECT l.id, l.at, l.who, l.what, l.about, d.title FROM log l LEFT JOIN docs d ON d.id = l.doc WHERE l.id < ? ${only} ORDER BY l.id DESC LIMIT 500`).all(from);

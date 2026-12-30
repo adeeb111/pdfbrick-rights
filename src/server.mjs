@@ -89,6 +89,14 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
       catch (e) { if (e instanceof Refused && e.code === 'code-needed') { byName.back(who); byAddress.back(from); } throw e; } finally { checking--; }
     }
     if (is('POST', /^\/api\/still$/)) return store.stillGood(await bodyOf(req));
+    /* (a part whose callers carry a secret of its own kind, which is no session: everything under its address ends here, so
+       such a secret reaches nothing below and a session nothing in here) */
+    const own = PARTS.find(p => p.keyed && path.startsWith(p.keyed.at));
+    if (own) {
+      const about = { store, part: store[own.name], secret: /^Bearer (\S{1,200})$/.exec(req.headers.authorization ?? '')?.[1] ?? '' }, by = own.keyed.who({ ...about, first: true }); let m;
+      for (const [method, re, work, { most } = {}] of own.keyed.routes) if ((m = is(method, re))) return await work({ store, part: about.part, me: by, m, query: new URL(req.url, 'http://x').searchParams, body: async () => { const b = await bodyOf(req, most); Object.assign(by, own.keyed.who(about)); return b; } }) ?? {};
+      throw new Refused(404, 'not-found', 'There is nothing here.');
+    }
     const token = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization ?? '')?.[1], still = () => store.session(token), me = still();
     let m;
     /* (a request can take its time to arrive: whether the person is still signed in is asked again once it is all here) */

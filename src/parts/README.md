@@ -13,11 +13,15 @@ are read when the server starts; nothing has to be listed anywhere.
   - `gate({ d, user, g, at })`: `{ no: [code, words, why] }` refuses, `{ g: { rights, until, offline } }` allows less. It must not write.
   - `opening({ d, me, g, at, device })`: called once, inside a transaction, when the key is about to be given; may write, may refuse.
   - `carry({ from, to })`: a newer version (`to`) takes the place of `from`, inside a transaction: copies the part's own limits on the old document.
+  - `restored()`: a backup was put back: whatever must not come back with it ends here.
+- `keyed`: `{ at: '/api/NAME/', who, routes }`, for callers that carry a secret of the part's own kind in the Authorization header instead of a session (assistants.mjs). Asked before any session, and everything under `at` belongs to the part alone, so choose an address nothing else begins with.
+  - `who({ store, part, secret, first })` gives the one who acts, or refuses. It is asked again when the body has arrived, then without `first`. The secret must not look like a session (43 letters), or it could be tried as one.
+  - `routes`: as below but without a role: `[method, /^\/api\/NAME\/...$/, work, { most }]`. What is not listed is refused.
 - `routes`: `[method, /^\/api\/...$/, 'any' | 'author' | 'admin', async ({ store, part, me, m, query, body }) => answer, { most }]`. Core addresses come first.
 
 Rules: `core.decide(d, userId, at)` is the only judge of access; never work it out again. `core.managed(me, id)` before
 showing or changing a document: it lets in its owner and admins and tells everyone else it does not exist. Changes go in
-`core.together` and into `core.log(who, what, docId, about)`. A refusal's `code` is one every PDFBrick knows (`no-access`,
+`core.together` (several of them as one: `core.allTogether`; tried and undone: `core.rehearse`, neither may wait for anything) and into `core.log(who, what, docId, about)`. A refusal's `code` is one every PDFBrick knows (`no-access`,
 `revoked`, `expired`); a new reason goes in `why`. Every text a person typed is checked and has a longest length.
 
 ## `page/parts/NAME.js`: `export default ctx => ({ ... })`
