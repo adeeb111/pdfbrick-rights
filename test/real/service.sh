@@ -5,7 +5,7 @@ set -euo pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "Only on GitHub's machines."; exit 1; }
 sudo install -m 755 "$(readlink -f "$(command -v node)")" /usr/bin/node
 sudo useradd --system --home-dir /var/lib/pdfbrick-rights --shell /usr/sbin/nologin pdfbrick-rights
-sudo mkdir -p /opt/pdfbrick-rights && sudo cp -r package.json rights.mjs src page /opt/pdfbrick-rights/
+sudo mkdir -p /opt/pdfbrick-rights && sudo cp -r package.json rights.mjs src page vendor /opt/pdfbrick-rights/
 sudo install -d -o pdfbrick-rights -g pdfbrick-rights -m 700 /var/lib/pdfbrick-rights /var/backups/pdfbrick-rights
 sudo install -d -g pdfbrick-rights -m 750 /etc/pdfbrick-rights
 echo 'a long test passphrase' | sudo tee /etc/pdfbrick-rights/passphrase > /dev/null

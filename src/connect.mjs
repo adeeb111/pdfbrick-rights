@@ -1,4 +1,4 @@
-/* How a program on another computer reaches the server, shared by terminal.mjs and assistant.mjs: the address must be safe,
+/* How a program on another computer reaches the server, for terminal.mjs (assistant.mjs has its own, so that it works alone): the address must be safe,
    the secret goes only to that address, and a password is typed without being shown. */
 import { createInterface } from 'node:readline/promises';
 
