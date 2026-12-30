@@ -133,6 +133,8 @@ function saved(file) { main.replaceChildren(empty('check', 'Saved in your downlo
 /* ---- a link to a file. Its secret came after the # and is kept for this tab alone, so reloading and the company sign-in lose
    nothing. Only a press gets the file: a mail program that looks at the page uses nothing up */
 const LINK = 'rights.link';
+/* ("Sign in and read" was pressed: it opens once signed in, without a second press) */
+let pressed = false;
 async function linked() {
   const mine = ++turn, secret = sessionStorage.getItem(LINK), gone = () => sessionStorage.removeItem(LINK), other = () => { gone(); turn++; if (token) choose(); else signIn(); };
   const bad = e => {
@@ -141,7 +143,7 @@ async function linked() {
   };
   const get = save => async () => {
     /* (first who they are, then the file: the link may work only once) */
-    if (!save && !token) return signIn();
+    if (!save && !token) { pressed = true; return signIn(); }
     const now = ++turn;
     /* (signed out meanwhile: found out before the link is used, not after) */
     if (!save) try { await api('me', undefined, 'GET'); } catch (e) { if (now !== turn) return; if (e.status === 401) signedOut(); return say(e.message, true); }
@@ -151,6 +153,7 @@ async function linked() {
   noQuestion(); main.className = ''; $('header').hidden = !token; for (const b of ['less', 'more', 'close']) $(`#${b}`).hidden = true; $('#title').textContent = document.title = 'Read a document'; $('#where').textContent = '';
   let v; try { v = await api('files/link/look', { secret }); } catch (e) { if (mine === turn) bad(e); return; }
   if (mine !== turn) return;
+  if (pressed && token) { pressed = false; return get(false)(); }
   main.replaceChildren(empty('lock', 'Someone sent you a document', `It is locked, ${sized(v.size)}. ${token ? 'It opens if it was shared with you.' : 'To open it, sign in with the name you were given.'}`, el('div', { className: 'row' }, btn('read', token ? 'Read it here' : 'Sign in and read', get(false), 'go'), btn('save', 'Save the file', get(true))), token ? btn('search', 'Something else', other) : null));
 }
 
@@ -258,7 +261,7 @@ $('#out').addEventListener('click', async () => { if (open) closeDoc(); sessionS
 const ticket = /^#ticket=([\w-]{43})$/.exec(location.hash)?.[1];
 const company = (await fetch('/api/about').then(r => r.json()).catch(() => ({}))).sso, said = saidInAddress();
 /* (the address of a link, or of one's own document on the first page) */
-function came() { const secret = /^#file=([\w-]{43})$/.exec(location.hash)?.[1], doc = /^#doc=([\w-]{36})$/.exec(location.hash)?.[1]; if (secret) sessionStorage.setItem(LINK, secret); if (doc) { wanted = doc; sessionStorage.removeItem(LINK); } if (secret || doc) history.replaceState(null, '', '/view'); return !!(secret || doc); }
+function came() { const secret = /^#file=([\w-]{43})$/.exec(location.hash)?.[1], doc = /^#doc=([\w-]{36})$/.exec(location.hash)?.[1]; if (secret) { sessionStorage.setItem(LINK, secret); pressed = false; } if (doc) { wanted = doc; sessionStorage.removeItem(LINK); } if (secret || doc) history.replaceState(null, '', '/view'); return !!(secret || doc); }
 let wanted = null; came();
 /* (another link opened in the same tab: the page is not loaded anew) */
 addEventListener('hashchange', () => { if (!came()) return; if (open) closeDoc(); turn++; if (token || sessionStorage.getItem(LINK)) begin(); });

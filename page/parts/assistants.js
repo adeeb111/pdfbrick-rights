@@ -32,7 +32,7 @@ export default ({ api, act, head, line, link, me, day, clock, count, endOf, copy
     el('details', { open: s.documents <= 5 }, el('summary', {}, count(s.documents, 'document', 'documents')), s.docs.map(d => d.id ? link(['doc', d.id], 'line', ico('doc'), el('b', { className: 'grow' }, d.title), ico('forward')) : el('div', { className: 'line' }, ico('doc'), el('span', { className: 'grow' }, d.title))), s.documents > s.docs.length ? el('p', { className: 'soft' }, `And ${s.documents - s.docs.length} more.`) : null));
 
   return {
-    under: { assistants: 'docs', 'assistant-new': 'docs', 'assistant-key': 'docs', suggestions: 'docs', suggestion: 'docs' },
+    nav: [['assistants', 'ai', 'Assistants', 'author']], under: { 'assistant-new': 'assistants', 'assistant-key': 'assistants', suggestions: 'assistants', suggestion: 'assistants' },
     did: { 'assistant made': ['plus', 'made an assistant'], 'assistant switched off': ['power', 'switched an assistant off'], 'looked things up': ['read', 'looked things up'], 'suggested a change': ['ai', 'suggested a change'], 'made a small change by itself': ['ai', 'made a small change by itself'], 'said yes to an assistant': ['check', 'said yes to what an assistant suggested'], 'said no to an assistant': ['close', 'said no to what an assistant suggested'] },
     docsCards: () => [el('section', { className: 'card' }, line('ai', 'Assistants', 'An AI or a script that helps with access', ['assistants']))],
     async homeCards() {

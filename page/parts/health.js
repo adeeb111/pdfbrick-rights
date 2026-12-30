@@ -18,7 +18,7 @@ export default ({ api, act, head, line, me, day, clock, count }) => {
     return [head(care.length ? `${count(care.length, 'thing needs', 'things need')} care` : 'Everything is well', { up: ['people'] }), care.length ? el('section', { className: 'card warned' }, rows(care)) : null, el('section', { className: 'card' }, rows(r.list.filter(x => !x.care))),
       btn('shield', 'Check the database now', act(() => api('POST', 'health/check', {}), 'Checked.'))]; };
   return {
-    pages: { health: async () => draw(await api('GET', 'health/all?wait=1')) }, under: { health: 'people' },
+    pages: { health: async () => draw(await api('GET', 'health/all?wait=1')) }, nav: [['health', 'shield', 'Health', 'admin']],
     peopleCards: () => [el('section', { className: 'card' }, line('shield', 'Is everything well?', 'Database, disk, backup and more', ['health']))],
     homeCards: async () => { if (me().role !== 'admin') return []; /* (the first screen must come up even when this does not) */ const r = await api('GET', 'health/all').catch(() => null); if (!r) return []; const bad = r.list.filter(x => r.first.includes(x.id)); if (!bad.length) return []; const [, title, text] = SAYS[bad[0].id](bad[0]); return [el('section', { className: 'card warned' }, line('warn', title, bad.length > 1 ? `And ${bad.length - 1} more. See what to do` : text, ['health']))]; },
   };
