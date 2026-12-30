@@ -54,6 +54,7 @@ button:disabled { opacity: .5; cursor: default; }
 .go:hover { background: var(--accent); opacity: .88; }
 .round { width: 46px; padding: 0; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+h1:focus-visible { outline: none; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .card.row { display: flex; }
 .card.warned { border-color: var(--bad); }
