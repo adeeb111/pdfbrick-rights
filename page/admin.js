@@ -16,7 +16,11 @@ const ROLES = [['reader', 'read', 'Reads', 'Opens what others share'], ['author'
 const OFFLINE = [[0, 'No'], [1, '1 hour'], [24, '1 day'], [168, '7 days'], [720, '30 days']];
 /* (to read before signing in, too) */
 const openHow = () => location.hash === '#how';
-const NAV = [['home', 'home', 'Home'], ['docs', 'doc', 'Documents', 'author'], ['people', 'people', 'People', 'admin'], ['groups', 'group', 'Groups', 'admin'], ['history', 'clock', 'History', 'admin']];
+/* (fourth: 1 for the few that also stand at the foot of a phone; the others are one press apart there, under tabs) */
+const NAV = [['home', 'home', 'Home', , 1], ['docs', 'doc', 'Documents', 'author', 1], ['collections', 'copy', 'Collections', 'author'], ['people', 'people', 'People', 'admin', 1], ['groups', 'group', 'Groups', 'admin'], ['history', 'clock', 'History', 'admin', 1]];
+/* (few names at the top, so everyone finds their way; what belongs together is one press apart) */
+const TABS = [[['docs', 'Documents', 'author'], ['collections', 'Collections', 'author']], [['people', 'People', 'admin'], ['groups', 'Groups', 'admin']]];
+const tabs = page => { const t = TABS.find(l => l.some(x => x[0] === page)); return t ? el('div', { className: 'halves tabs', role: 'navigation', 'aria-label': 'More of this' }, t.map(([p, text]) => el('a', { href: to(p), ...(p === page && { ariaCurrent: 'page' }) }, text))) : null; };
 const UNDER = { doc: 'docs', give: 'docs', past: 'docs', share: 'docs', person: 'people', add: 'people', password: 'people', devices: 'people', group: 'groups' };
 
 const main = $('main');
@@ -35,7 +39,7 @@ async function api(method, path, body) {
   return v;
 }
 const outside = () => { if (!openHow()) return signIn(); say(''); main.replaceChildren(head('How it works', { up: ['home'] }), ...how()); scrollTo(0, 0); };
-const signedOut = () => { token = me = null; turn++; sessionStorage.removeItem('rights'); $('header').hidden = true; signIn(); };
+const signedOut = () => { token = me = null; turn++; sessionStorage.removeItem('rights'); $('header').hidden = true; document.body.classList.remove('inside'); signIn(); };
 const signIn = () => signInForm({ title: 'PDFBrick Rights', about: 'Your documents, only for the people you choose.', send: v => api('POST', 'login', v), say, company, to: '/sso/start', done: async v => { token = v.token; sessionStorage.setItem('rights', token); await start(); } });
 
 /* ---- going from screen to screen */
@@ -71,6 +75,9 @@ const howTo = () => steps([['doc', 'Open the PDF', 'In PDFBrick on a computer'],
 
 /* ---- the parts: each file in parts/ is given what the screens share, and says what it adds (src/parts/README.md) */
 const cards = async (kind, ...about) => (await Promise.all(parts.map(p => p[kind]?.(...about)))).flat().filter(Boolean);
+/* (a document's page stays short: what most people never need is folded away) */
+let unfolded = false;
+const extras = async d => { const l = await cards('docCards', d); return l.length ? el('details', { className: 'extras', open: unfolded, ontoggle: e => { unfolded = e.target.open; } }, el('summary', { className: 'card line' }, ico('settings'), el('span', { className: 'grow' }, el('b', {}, 'More choices'), el('small', {}, 'Limits, newer version, confirm reading, phone')), ico('plus')), ...l) : null; };
 const PAGES = {
   async home() {
     const big = (parts, icon, title, text) => el('a', { className: 'door', href: typeof parts === 'string' ? parts : to(...parts) }, el('span', { className: 'big' }, ico(icon)), el('b', {}, title), el('small', {}, text));
@@ -110,7 +117,7 @@ const PAGES = {
       el('section', { className: 'card' },
         toggle('lock', 'Closed to everyone', 'Shuts it at once, also for people above', !!d.revoked, async v => { if (v && !await sure('lock', 'Close it to everyone?', 'Nobody can open it until you switch this off.', 'Close it')) return; await api('PATCH', `docs/${d.id}`, { revoked: v }); say(v ? 'Closed to everyone.' : 'Open again.'); }),
         toggle('name', 'Name across the pages', 'Each reader sees their own name on it', d.watermark, async v => { await api('PATCH', `docs/${d.id}`, { watermark: v }); say(v ? 'Each reader sees their own name.' : 'No name on the pages.'); }),
-        line('clock', 'What happened', 'Who opened it and when', ['past', d.id]), me.role === 'admin' ? line('send', 'Hand it over', `To someone else than ${d.owner}`, ['hand', d.id]) : null), ...await cards('docCards', d)];
+        line('clock', 'What happened', 'Who opened it and when', ['past', d.id]), me.role === 'admin' ? line('send', 'Hand it over', `To someone else than ${d.owner}`, ['hand', d.id]) : null), await extras(d)];
   },
   async hand(id) {
     const d = await oneDoc(id), l = (await api('GET', 'users')).users.filter(u => u.active && u.role !== 'reader' && u.name !== d.owner);
@@ -265,14 +272,15 @@ async function show(quiet = false) {
   try {
     let kids; try { kids = await PAGES[page](...rest); } catch (x) { if (mine !== turn || !me) return; kids = [head('This did not work', { up: ['home'] }), empty('warn', x.message, '', btn('back', 'Try again', () => show()))]; }
     if (mine !== turn || !me) return;
-    const here = location.hash; main.replaceChildren(...kids.filter(Boolean)); if (here !== drawn && !quiet) { scrollTo(0, 0); say(''); } drawn = here;
-    for (const a of document.querySelectorAll('nav a')) if (a.dataset.page === (UNDER[page] ?? page)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    const here = location.hash; main.replaceChildren(kids[0], ...[tabs(page), ...kids.slice(1)].filter(Boolean)); if (here !== drawn && !quiet) { scrollTo(0, 0); say(''); } drawn = here;
+    for (const a of document.querySelectorAll('header nav a')) { const top = UNDER[page] ?? page, near = matchMedia('(max-width: 760px)').matches && TABS.find(l => l.some(x => x[0] === top))?.[0][0]; if (a.dataset.page === (near || top)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   } finally { clearTimeout(wait); if (mine === turn) document.body.classList.remove('busy'); }
 }
 async function start() {
   me = await api('GET', 'me'); $('header').hidden = !!me.setUp;
   $('#help').replaceChildren(ico('help'), el('span', {}, 'How it works'));
-  $('nav').replaceChildren(...[...NAV, ...parts.flatMap(p => p.nav ?? [])].filter(n => may(n[3])).map(([page, icon, text]) => { const a = link([page], '', ico(icon), el('span', {}, text)); a.dataset.page = page; return a; }));
+  document.body.classList.toggle('inside', !me.setUp);
+  $('nav').replaceChildren(...[...NAV, ...parts.flatMap(p => p.nav ?? [])].filter(n => may(n[3])).map(([page, icon, text, , foot]) => { const a = link([page], foot ? '' : 'wide', ico(icon), el('span', {}, text)); a.dataset.page = page; return a; }));
   $('#me').replaceChildren(face(me.name), el('span', {}, me.name)); $('#me').setAttribute('aria-label', `Your account, ${me.name}`);
   await show();
 }

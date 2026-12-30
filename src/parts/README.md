@@ -25,7 +25,7 @@ showing or changing a document: it lets in its owner and admins and tells everyo
 `ctx` has `api, act, head, line, link, toggle, show, move, to, me(), may, day, clock, count, endOf, oneDoc, docRow, past, copyAddress, RIGHTS, NAMES, OFFLINE`;
 `/ui.js` has `el, btn, go, ico, tiles, steps, empty, sure, field, tag, face, say`. It gives any of:
 
-- `pages: { route: async (...rest) => [elements] }`, `under: { route: 'nav page' }`, `nav: [[route, icon, name, role]]` (rarely), `doors: [[[route], icon, title, text, role]]` (big tiles on the first screen).
+- `pages: { route: async (...rest) => [elements] }`, `under: { route: 'nav page' }`, `nav: [[route, icon, name, role]]` (an entry in the menu on the left; rarely), `doors: [[[route], icon, title, text, role]]` (big tiles on the first screen).
 - `homeCards()`, `docCards(d)`, `personCards(user)`, `groupCards(group)`, `docsCards()`, `peopleCards()`, `shareCards()` (Share a PDF), `addCards()` (Add a person): elements added to those screens.
 - `did: { 'what is in the log': [icon, 'said in plain words'] }`.
 

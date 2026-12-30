@@ -8,7 +8,7 @@ export const readAt = origin => `${origin}/view`;
 /** Printed alone, whatever else is on the screen. */
 export function printOnly(card) { card.classList.add('sheet'); addEventListener('afterprint', () => card.classList.remove('sheet'), { once: true }); print(); }
 
-export default () => {
+export default ({ line }) => {
   const code = () => {
     const address = readAt(location.origin); let pic; try { pic = qrPicture(address); } catch { return null; /* (an address too long for the picture) */ }
     pic.setAttribute('aria-label', `QR code for ${address}`);
@@ -16,5 +16,6 @@ export default () => {
       onlyHere() ? el('div', { className: 'line' }, ico('computer'), el('span', { className: 'grow' }, el('b', {}, 'No phone can open this yet'), el('small', {}, 'For now this address works on this computer only.'))) : btn('print', 'Print this', () => printOnly(card)));
     return card;
   };
-  return { docCards: code, shareCards: code };
+  /* (the same picture for every document, so a document's page only points to it) */
+  return { docCards: () => el('section', { className: 'card' }, line('phone', 'Read it on a phone', 'A code to point the camera at', ['share'])), shareCards: code };
 };

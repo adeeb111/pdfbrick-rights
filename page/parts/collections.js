@@ -24,7 +24,6 @@ export default ({ api, act, head, line, link, me, day, count, endOf, oneDoc, pas
   const setLine = c => link(['collection', c.id], 'line', ico('copy'), el('span', { className: 'grow' }, el('b', {}, c.name), el('small', {}, `${count(c.documents, 'document', 'documents')}, shared with ${c.people}${c.owner === me().name ? '' : `. By ${c.owner}`}`)), ico('forward'));
 
   return {
-    nav: [['collections', 'copy', 'Collections', 'author']],
     under: { collection: 'collections', 'collection-give': 'collections', 'collection-docs': 'collections', 'collection-owner': 'collections', 'collection-past': 'collections', replaces: 'docs' },
     did: { 'collection made': ['copy', 'made a collection'], 'collection renamed': ['edit', 'gave a collection a new name'], 'collection removed': ['trash', 'removed a collection'], 'collection handed over': ['send', 'handed a collection over'], 'collection shared': ['plus', 'shared a collection'], 'collection taken away': ['close', 'took a collection away'],
       'put in a collection': ['copy', 'put it in a collection'], 'taken out of a collection': ['copy', 'took it out of a collection'], 'newer version made': ['forward', 'made a newer version'], 'replaces an older version': ['forward', 'put this in place of an older one'], 'old version opened again': ['unlock', 'opened the old version again'] },
