@@ -6,6 +6,7 @@
    node rights.mjs auto-backup         makes one now with the settings for automatic backups below, and checks it
    node rights.mjs check-backup FILE   proves a backup can be restored, and changes nothing
    node rights.mjs restore FILE        puts a backup into an empty data folder, here or on another computer
+   node rights.mjs status              how many documents and accounts, and how the backups are, as JSON for other programs
    node rights.mjs new-master-key      stores every document key under a new master key; make a new backup after
    Several organizations on this one server, each with its own host name and data (README):
    node rights.mjs first-org NAME HOST        names the server that is here already; add the others after it
@@ -66,6 +67,7 @@ if (command === 'add-admin') {
     },
     'check-backup': async () => `This backup works: ${checkBackup(name, await askPassword('Passphrase: ')).documents} documents.`,
     restore: async () => `Restored ${await restored()} documents. Access taken away after this backup was made is back: look through the documents before you start the server.`,
+    status: async () => { const store = openStore(data(), undefined, { make: false }); try { return JSON.stringify({ ...store.status(), admins: store.users().filter(u => u.active && u.role === 'admin').length }); } finally { store.close(); } },
     'new-master-key': async () => { const store = openStore(data(), undefined, { make: false }); try { return `${store.newMasterKey()} document keys are under a new master key. Older backups still open with their own. Make a new backup now.`; } finally { store.close(); } },
     /* ---- several organizations */
     orgs: async () => (orgs ? listed(RIGHTS_DATA).join('\n') : 'This server has one organization. To have several, name this one first: node rights.mjs first-org NAME HOST'),
@@ -92,7 +94,7 @@ if (command === 'add-admin') {
     for (const f of ['rights.db', 'rights.db-wal', 'rights.db-shm', 'keys.json']) rmSync(join(dir, f), { force: true });
     throw new Error(`This is a backup of ${same.name}, not of ${o.name}. It was taken out again.`);
   }
-  if (!Object.hasOwn(COMMANDS, command) || (!name && !['new-master-key', 'auto-backup', 'orgs'].includes(command)) || (['first-org', 'add-org', 'org-hosts', 'org-title'].includes(command) && !rest[0])) stop('Commands: add-admin NAME, reset-admin NAME, backup FILE, auto-backup, check-backup FILE, restore FILE, new-master-key. For several organizations: orgs, first-org NAME HOST, add-org NAME HOST [ADMIN], org-off NAME, org-on NAME, org-hosts NAME HOST, org-title NAME TITLE');
+  if (!Object.hasOwn(COMMANDS, command) || (!name && !['status', 'new-master-key', 'auto-backup', 'orgs'].includes(command)) || (['first-org', 'add-org', 'org-hosts', 'org-title'].includes(command) && !rest[0])) stop('Commands: add-admin NAME, reset-admin NAME, backup FILE, auto-backup, check-backup FILE, restore FILE, status, new-master-key. For several organizations: orgs, first-org NAME HOST, add-org NAME HOST [ADMIN], org-off NAME, org-on NAME, org-hosts NAME HOST, org-title NAME TITLE');
   try { console.log(await COMMANDS[command]()); } catch (e) { stop(e.message); }
 }
 else {

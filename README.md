@@ -36,6 +36,16 @@ A renewed certificate is taken up within a minute, without a restart.
 
 The server uses about 70 MB of memory on a PC, so a small computer or an old laptop should do. The tests run on 64-bit ARM Linux too; a Raspberry Pi itself has not been tried yet.
 
+## On Windows, without commands
+
+The app PDFBrick Rights runs the server for you, with Node inside. It asks for a name and a password, then for a folder for the backups, and that is all. It starts with the PC if you leave that on, makes a checked backup every day, and can put one back. Close the window and it goes on; its picture stays beside the clock.
+
+- There is no download yet: each run of the "Windows app" workflow on GitHub keeps an installer. It is not signed, so Windows warns about it.
+- Everything is kept in `%LOCALAPPDATA%\PDFBrick Rights Data`. Taking the program off leaves that folder, because without it no protected file opens again.
+- When a backup is put back, the data from before stays beside it in a folder named `data-before-` and the date.
+- It listens on this PC only, at port 8750. For other computers, use the settings above with the server itself.
+- To build it on Windows with Rust: `app\node.ps1`, then `cargo tauri build` in `app\src-tauri` (tauri-cli 2.13.0).
+
 ## Running it for real
 
 On Linux, as a service that starts with the computer and starts again if it stops:

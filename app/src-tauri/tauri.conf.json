@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PDFBrick Rights",
+  "mainBinaryName": "PDFBrick Rights",
+  "version": "../../package.json",
+  "identifier": "io.github.adeeb111.pdfbrick-rights",
+  "build": { "frontendDist": "../page" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; object-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "publisher": "Adeeb Khan",
+    "copyright": "© 2026 Adeeb Khan",
+    "targets": ["nsis"],
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": { "installerIcon": "icons/icon.ico", "installMode": "currentUser" }
+    },
+    "resources": {
+      "../node/node.exe": "node.exe",
+      "../../rights.mjs": "server/rights.mjs",
+      "../../package.json": "server/package.json",
+      "../../src/": "server/src/",
+      "../../page/": "server/page/",
+      "../../vendor/": "server/vendor/"
+    },
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+  }
+}

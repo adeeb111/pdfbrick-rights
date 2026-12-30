@@ -1,0 +1,8 @@
+target/
+node/
+src-tauri/gen/
+# copied from ../page by src-tauri/build.rs
+page/ui.js
+page/how.js
+page/admin.css
+page/logo.svg
