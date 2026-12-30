@@ -35,10 +35,12 @@ export function keysNamed(dir, id) {
 export const prepareNext = (dir, keys) => writePrivate(next(dir), JSON.stringify(keys));
 
 export const publicOf = keys => createPublicKey(keys.signing).export({ type: 'spki', format: 'der' }).toString('base64');
+/* (read once: working the key out of its text takes longer than signing with it) */
+const ready = new WeakMap(), signer = keys => { let k = ready.get(keys); if (!k) ready.set(keys, k = createPrivateKey(keys.signing)); return k; };
 /** A licence as the app checks it: the exact text, and an ECDSA P-256 signature over it. */
 export function signed(keys, licence) {
   const text = JSON.stringify(licence);
-  return { licence: text, signature: sign('sha256', Buffer.from(text), { key: createPrivateKey(keys.signing), dsaEncoding: 'ieee-p1363' }).toString('base64') };
+  return { licence: text, signature: sign('sha256', Buffer.from(text), { key: signer(keys), dsaEncoding: 'ieee-p1363' }).toString('base64') };
 }
 /** Whether this server signed it. */
 export const isSigned = (keys, text, signature) => typeof signature === 'string' && verify('sha256', Buffer.from(text), { key: createPublicKey(keys.signing), dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64'));

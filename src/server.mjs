@@ -15,6 +15,7 @@ const HEADERS = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
+export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const MAX_BODY = 256 * 1024;
 
 async function bodyOf(req) {
@@ -55,11 +56,15 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
   const admin = me => { if (me.role !== 'admin') throw new Refused(403, 'admin-only', 'Only an admin can do this.'); };
   const author = me => { if (me.role === 'reader') throw new Refused(403, 'author-only', 'Your account can open documents, not protect them.'); };
 
+  /** For a monitor: looked at most every 10 seconds, whoever asks how often. */
+  let looked = { at: -Infinity, ok: false };
+  const alive = () => { if (Math.abs(now() - looked.at) >= 10_000) { let ok = false; try { ok = store.alive(); } catch (e) { console.error('[rights] the data folder cannot be written:', e.message); } looked = { at: now(), ok }; } if (!looked.ok) throw new Refused(503, 'server', 'The server cannot write its data.'); return { ok: true }; };
   const part = req => { const s = new URL(req.url, 'http://x').searchParams; return { before: s.has('before') ? Number(s.get('before')) : undefined, changes: s.get('changes') === '1' }; };
 
   async function api(req, path) {
     const is = (method, re) => req.method === method && re.exec(path);
     if (is('GET', /^\/api\/about$/)) return { app: 'pdfbrick-rights', version: 1, signKey: store.signKey(), sso: company?.name ?? null };
+    if (is('GET', /^\/api\/health$/)) return alive();
     if (company && req.method === 'POST' && path.startsWith('/api/sso/')) {
       const b = await bodyOf(req);
       if (path === '/api/sso/finish') return company.finish(b.ticket, req.headers.cookie);
@@ -93,7 +98,7 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
     if (is('POST', /^\/api\/groups$/)) { admin(me); return store.addGroup(me, (await body()).name); }
     if ((m = is('DELETE', /^\/api\/groups\/([\w-]{36})$/))) { admin(me); store.removeGroup(me, m[1]); return {}; }
     if ((m = is('POST', /^\/api\/groups\/([\w-]{36})\/members$/))) { admin(me); store.member(me, m[1], await body()); return {}; }
-    if (is('GET', /^\/api\/docs$/)) { author(me); return { docs: store.docs(me) }; }
+    if (is('GET', /^\/api\/docs$/)) { author(me); const s = new URL(req.url, 'http://x').searchParams; return store.docs(me, { after: s.get('after'), find: s.get('find') }); }
     if (is('POST', /^\/api\/docs$/)) { author(me); return store.addDoc(me, await body()); }
     if ((m = is('PATCH', /^\/api\/docs\/([\w-]{36})$/))) { author(me); store.changeDoc(me, m[1], await body()); return {}; }
     if ((m = is('POST', /^\/api\/docs\/([\w-]{36})\/people$/))) { author(me); store.grant(me, m[1], await body()); return {}; }
@@ -108,7 +113,7 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
     if (is('GET', /^\/api\/devices$/)) return { devices: store.devices(me) };
     if ((m = is('GET', /^\/api\/users\/([\w-]{36})\/devices$/))) { admin(me); return { devices: store.devices(me, m[1]) }; }
     if (is('POST', /^\/api\/devices$/)) { store.switchDevice(me, await body()); return {}; }
-    if (is('GET', /^\/api\/status$/)) { admin(me); return store.status(); }
+    if (is('GET', /^\/api\/status$/)) { admin(me); return { ...store.status(), version: VERSION }; }
     if ((m = is('GET', /^\/api\/docs\/([\w-]{36})\/log$/))) { author(me); return { log: store.log(me, m[1], part(req)) }; }
     if (is('GET', /^\/api\/log$/)) return { log: store.log(me, undefined, part(req)) };
     throw new Refused(404, 'not-found', 'There is nothing here.');

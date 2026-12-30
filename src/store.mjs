@@ -21,6 +21,11 @@ export const MOST_DEVICES = 50;
 /** How often an open document asks again, in seconds: a taken-away access ends within this time. */
 export const RECHECK = 300;
 
+/** Documents in one answer: a list of thousands would keep everyone else waiting. */
+export const DOCS_AT_ONCE = 50;
+/** The form of the database. An older server must not write into one that a newer server has changed. */
+const FORM = 2;
+
 /** A refusal with words for the person and a code for the app. */
 export class Refused extends Error {
   constructor(status, code, message, about) { super(message); this.status = status; this.code = code; this.about = about; }
@@ -48,9 +53,14 @@ const RESERVED = /^(this computer$|group\s)/;
 export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
   if (!make && !existsSync(join(dir, 'rights.db'))) throw new Error(`There is no server in ${resolve(dir)}. Set RIGHTS_DATA to its data folder.`);
   mkdirSync(dir, { recursive: true });
+  /* (asked before anything is written, new keys included) */
+  if (existsSync(join(dir, 'rights.db'))) {
+    const was = new DatabaseSync(join(dir, 'rights.db')), form = was.prepare('PRAGMA user_version').get().user_version; was.close();
+    if (form > FORM) throw new Error('This data folder was used by a newer version of the server. Start that version, or a newer one. Nothing was changed.');
+  }
   let keys = anyKeys(dir) ?? firstKeys(dir);
   const db = new DatabaseSync(join(dir, 'rights.db'));
-  db.exec(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
+  db.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, hash TEXT NOT NULL, role TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, title TEXT NOT NULL, owner TEXT NOT NULL REFERENCES users(id), key TEXT NOT NULL, created INTEGER NOT NULL, revoked INTEGER);
@@ -61,7 +71,8 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
     CREATE TABLE IF NOT EXISTS devices (id TEXT NOT NULL, user TEXT NOT NULL REFERENCES users(id), label TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, off INTEGER, PRIMARY KEY (user, id));
     CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, who TEXT, what TEXT NOT NULL, doc TEXT, about TEXT);`);
-  const q = s => db.prepare(s);
+  const made = new Map(), q = s => { let p = made.get(s); if (!p) made.set(s, p = db.prepare(s)); return p; };
+  db.function('folded', { deterministic: true }, s => folded(String(s)));
   /* (a database made before names could be shown on the pages) */
   if (!q('PRAGMA table_info(docs)').all().some(c => c.name === 'watermark')) db.exec('ALTER TABLE docs ADD COLUMN watermark INTEGER NOT NULL DEFAULT 0');
   if (!q('PRAGMA table_info(users)').all().some(c => c.name === 'sso')) db.exec('ALTER TABLE users ADD COLUMN sso TEXT');
@@ -73,6 +84,8 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
     db.exec('COMMIT');
   }
   db.exec('CREATE INDEX IF NOT EXISTS users_fold ON users (fold); CREATE TABLE IF NOT EXISTS joins (code TEXT PRIMARY KEY, user TEXT NOT NULL UNIQUE REFERENCES users(id), expires INTEGER NOT NULL)');
+  db.exec(`CREATE INDEX IF NOT EXISTS docs_new ON docs (created DESC, id DESC); CREATE INDEX IF NOT EXISTS docs_owner ON docs (owner, created DESC, id DESC); CREATE INDEX IF NOT EXISTS log_doc ON log (doc, id);
+    CREATE INDEX IF NOT EXISTS members_user ON members (user); CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user); PRAGMA user_version = ${FORM}`);
   const meta = name => q('SELECT value FROM meta WHERE name = ?').get(name)?.value;
   const setMeta = (name, value) => { q('INSERT INTO meta (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value').run(name, String(value)); };
   q("INSERT OR IGNORE INTO meta (name, value) VALUES ('keys', ?)").run(keys.id);
@@ -289,8 +302,14 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
       });
       return { id };
     },
-    docs: me => q(`SELECT d.id, d.title, u.name AS owner, d.created, d.revoked, d.watermark FROM docs d JOIN users u ON u.id = d.owner ${me.role === 'admin' ? '' : 'WHERE d.owner = ?'} ORDER BY d.created DESC`)
-      .all(...(me.role === 'admin' ? [] : [me.id])).map(d => ({ ...d, watermark: !!d.watermark, people: people(d.id) })),
+    /** The newest first, `DOCS_AT_ONCE` at a time: `after` is the last one of the answer before. `find`: letters in the title. */
+    docs(me, { after, find } = {}) {
+      const last = after ? q('SELECT created, id FROM docs WHERE id = ?').get(String(after)) : null, words = folded(String(find ?? '').slice(0, 200));
+      if (after && !last) throw bad('There is no such document to go on from.');
+      const where = [me.role !== 'admin' && ['d.owner = ?', me.id], last && ['(d.created, d.id) < (?, ?)', last.created, last.id], words && ['instr(folded(d.title), ?) > 0', words]].filter(Boolean);
+      const all = q(`SELECT d.id, d.title, u.name AS owner, d.created, d.revoked, d.watermark FROM docs d JOIN users u ON u.id = d.owner ${where.length ? `WHERE ${where.map(w => w[0]).join(' AND ')}` : ''} ORDER BY d.created DESC, d.id DESC LIMIT ${DOCS_AT_ONCE + 1}`).all(...where.flatMap(w => w.slice(1)));
+      return { docs: all.slice(0, DOCS_AT_ONCE).map(d => ({ ...d, watermark: !!d.watermark, people: people(d.id) })), more: all.length > DOCS_AT_ONCE };
+    },
     /** Changes both or, when one of them is not right, neither. */
     changeDoc(me, id, { watermark, revoked }) { together(() => { if (watermark !== undefined) this.setWatermark(me, id, watermark); if (revoked !== undefined || watermark === undefined) this.revokeDoc(me, id, revoked); }); },
     revokeDoc(me, id, revoked) {
@@ -401,12 +420,17 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
       if (!u?.active || u.role === 'reader') throw new Refused(404, 'no-person', 'Choose an author or admin whose account is on.');
       together(() => { q('UPDATE docs SET owner = ? WHERE id = ?').run(u.id, d.id); log(me.name, 'handed over', d.id, u.name); });
     },
-    status: () => ({ documents: q('SELECT count(*) AS n FROM docs').get().n, accounts: q('SELECT count(*) AS n FROM users WHERE active = 1').get().n, lastBackup: Number(meta('backup')) || null, keysMade: Number(meta('keys-made')) || null }),
+    status: () => ({ documents: q('SELECT count(*) AS n FROM docs').get().n, accounts: q('SELECT count(*) AS n FROM users WHERE active = 1').get().n, lastBackup: Number(meta('backup')) || null, backupProblem: meta('backup-problem') || null, keysMade: Number(meta('keys-made')) || null }),
 
     /* ---- recovery: from the server's own command line only (rights.mjs), never over the network */
     snapshot(to) { const k = current(); q('VACUUM INTO ?').run(to); if (meta('keys') !== k.id) throw new Error('The master key was changed meanwhile. Make the backup again.'); return k; },
     count: () => q('SELECT count(*) AS n FROM docs').get().n,
     healthy: () => q('PRAGMA integrity_check').get().integrity_check === 'ok',
+    /** Whether it can read and write: a full or read-only disk shows here before someone's document is refused. */
+    alive() { setMeta('alive', now()); return true; },
+    lastBackup: () => Number(meta('backup')) || 0,
+    /** Why the last automatic backup failed, shown to admins until one works. */
+    backupProblem(why) { if (why && why !== meta('backup-problem')) log('this computer', 'backup failed', null, why); setMeta('backup-problem', why ?? ''); },
     backedUp() { setMeta('backup', now()); log('this computer', 'backup made'); },
     endSessions() { q('DELETE FROM sessions').run(); log('this computer', 'restored from a backup'); },
     /** Reads every document key once; how many there are. */

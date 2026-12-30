@@ -57,12 +57,22 @@ function signIn() {
 const table = (heads, rows) => el('div', { className: 'scroll' }, el('table', {}, el('thead', {}, el('tr', {}, ...heads.map(h => el('th', {}, h)))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', {}, c ?? '')))))));
 const status = p => p.revoked ? 'Taken away' : !p.active ? 'Account off' : p.until && p.until <= Date.now() ? `Ended ${day(p.until)}` : p.until ? `Until ${day(p.until)}` : 'No end date', offline = h => h ? OFFLINE.find(([n]) => n === h)?.[1] ?? `Offline ${h} hours` : '';
 
+/* what is looked for among the documents, and how many answers of 50 are shown: kept when the page is drawn again */
+let find = '', shown = 1;
+async function someDocs() {
+  const docs = []; let more = true;
+  for (let i = 0; i < shown && more; i++) { const r = await api('GET', `docs?${new URLSearchParams({ ...(find && { find }), ...(docs.length && { after: docs.at(-1).id }) })}`); docs.push(...r.docs); more = r.more; }
+  return { docs, more };
+}
+
 const PAGES = {
   async docs() {
     if (me.role === 'reader') return [el('h1', {}, 'Documents'), el('p', { className: 'soft' }, 'Open your documents in PDFBrick, or here in the browser.'), el('a', { className: 'button go', href: '/view' }, 'Read a document')];
-    const { docs } = await api('GET', 'docs'), { groups } = await api('GET', 'groups');
-    if (!docs.length) return [el('h1', {}, 'Documents'), el('p', { className: 'soft' }, 'Nothing yet. Protect a PDF in PDFBrick and it shows here.')];
-    return [el('h1', {}, 'Documents'), ...docs.map(d => el('section', { className: 'card' },
+    const { docs, more } = await someDocs(), { groups } = await api('GET', 'groups');
+    if (!docs.length && !find) return [el('h1', {}, 'Documents'), el('p', { className: 'soft' }, 'Nothing yet. Protect a PDF in PDFBrick and it shows here.')];
+    const search = more || find || shown > 1 || docs.length > 8 ? el('form', { className: 'card row', onsubmit: async e => { e.preventDefault(); find = new FormData(e.target).get('find').trim(); shown = 1; await show().catch(x => say(x.message, true)); } },
+      el('input', { name: 'find', type: 'search', value: find, placeholder: 'Title of a document', 'aria-label': 'Title of a document', className: 'grow' }), el('button', {}, 'Find')) : null;
+    return [el('h1', {}, 'Documents'), ...(search ? [search] : []), ...(docs.length ? [] : [el('p', { className: 'soft' }, 'No document has this in its title.')]), ...docs.map(d => el('section', { className: 'card' },
       el('div', { className: 'row' }, el('div', { className: 'grow' }, el('h2', {}, d.title), el('span', { className: 'soft' }, `${d.owner}, ${day(d.created)}${d.revoked ? '. Closed to everyone' : ''}`)),
         el('button', { onclick: act(async () => { if (!d.revoked && !confirm(`Close "${d.title}" to everyone?`)) return false; await api('PATCH', `docs/${d.id}`, { revoked: !d.revoked }); }, d.revoked ? 'Open again.' : 'Closed to everyone.') }, d.revoked ? 'Open again' : 'Close to everyone'),
         el('button', { onclick: act(() => api('PATCH', `docs/${d.id}`, { watermark: !d.watermark }), d.watermark ? 'No name on the pages.' : 'Each reader sees their own name across the pages.') }, d.watermark ? 'Name on pages: on' : 'Name on pages: off'),
@@ -74,12 +84,13 @@ const PAGES = {
         groups.length ? el('select', { name: 'to', 'aria-label': 'A person or a group', onchange: e => { const n = e.target.form.elements.name; n.hidden = !!e.target.value; n.required = !e.target.value; prefill(e.target.form, d); } }, el('option', { value: '' }, 'A person'), ...groups.map(g => el('option', { value: g.name }, `Group: ${g.name}`))) : null,
         el('input', { name: 'name', required: true, placeholder: 'Name of the person', 'aria-label': 'Name of the person', className: 'grow', onchange: e => prefill(e.target.form, d) }),
         ...RIGHTS.map(([v, l]) => el('label', { className: 'tick' }, el('input', { type: 'checkbox', name: 'rights', value: v }), l)),
-        el('label', { className: 'tick' }, 'Until', el('input', { type: 'date', name: 'until' })), el('select', { name: 'offline', 'aria-label': 'Reading without the server' }, ...OFFLINE.map(([v, l]) => el('option', { value: v }, l))), el('button', { className: 'go' }, 'Give access'))))];
+        el('label', { className: 'tick' }, 'Until', el('input', { type: 'date', name: 'until' })), el('select', { name: 'offline', 'aria-label': 'Reading without the server' }, ...OFFLINE.map(([v, l]) => el('option', { value: v }, l))), el('button', { className: 'go' }, 'Give access')))),
+      ...(more ? [el('button', { onclick: async e => { e.target.disabled = true; shown++; await show().catch(x => { shown--; e.target.disabled = false; say(x.message, true); }); } }, 'Older')] : [])];
   },
   async users() {
     const { users } = await api('GET', 'users'), s = await api('GET', 'status'), old = !s.lastBackup || Date.now() - s.lastBackup > 7 * 86_400_000;
     return [el('h1', {}, 'People'),
-      el('p', { className: 'card' }, `${s.documents} ${s.documents === 1 ? 'document' : 'documents'}, ${s.accounts} ${s.accounts === 1 ? 'account' : 'accounts'}. `, s.lastBackup ? `Last backup ${day(s.lastBackup)}. ` : 'No backup yet. ', old ? 'Make one now: if this server is lost without a backup, no document can be opened again.' : ''),
+      el('p', { className: 'card' }, `${s.documents} ${s.documents === 1 ? 'document' : 'documents'}, ${s.accounts} ${s.accounts === 1 ? 'account' : 'accounts'}. `, s.lastBackup ? `Last backup ${day(s.lastBackup)}. ` : 'No backup yet. ', old ? 'Make one now: if this server is lost without a backup, no document can be opened again.' : '', s.backupProblem ? el('strong', {}, ` The last automatic backup failed: ${s.backupProblem}`) : ''),
       el('form', { className: 'card row', onsubmit: act(f => api('POST', 'users', { name: f.get('name'), password: f.get('password'), role: f.get('role') }), 'Account added.') },
         el('input', { name: 'name', required: true, placeholder: 'Name', 'aria-label': 'Name', className: 'grow', autocomplete: 'off' }),
         el('input', { name: 'password', type: 'password', required: true, minLength: 10, placeholder: 'Password, 10 or more', 'aria-label': 'Password, 10 letters or more', className: 'grow', autocomplete: 'new-password' }),
