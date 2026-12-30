@@ -12,6 +12,7 @@ are read when the server starts; nothing has to be listed anywhere.
   - `grants({ doc, user, at })`: more access a person has, as `[{ rights, until, offline, revoked }]` (`rights` is one text with spaces). Access given or taken by name still comes first.
   - `gate({ d, user, g, at })`: `{ no: [code, words, why] }` refuses, `{ g: { rights, until, offline } }` allows less. It must not write.
   - `opening({ d, me, g, at, device })`: called once, inside a transaction, when the key is about to be given; may write, may refuse.
+  - `carry({ from, to })`: a newer version (`to`) takes the place of `from`, inside a transaction: copies the part's own limits on the old document.
 - `routes`: `[method, /^\/api\/...$/, 'any' | 'author' | 'admin', async ({ store, part, me, m, query, body }) => answer, { most }]`. Core addresses come first.
 
 Rules: `core.decide(d, userId, at)` is the only judge of access; never work it out again. `core.managed(me, id)` before
