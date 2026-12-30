@@ -6,5 +6,12 @@ main.pages { display: block; max-width: none; padding: 16px; overflow-x: auto; b
 .page { margin: 0 auto 14px; background: #fff; border: 1px solid var(--line); }
 .page canvas { display: block; width: 100%; height: 100%; user-select: none; }
 @media (max-width: 760px) { header { gap: 6px; } #where, header button span:last-child:not(.i) { display: none; } header button { width: 46px; padding: 0; } }
+.asking { display: grid; gap: 12px; width: 100%; max-width: 440px; text-align: left; }
+.asking:empty { display: none; }
+.empty > .row { justify-content: center; }
+textarea { width: 100%; font: inherit; color: inherit; padding: 10px 14px; border: 1px solid var(--field); border-radius: 8px; background: var(--surface); resize: vertical; }
+/* (stays at the foot of the window while reading, and stands under the last page at the end) */
+#confirm { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 16px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); }
+body:has(#confirm:not([hidden])) #said { bottom: 130px; }
 #noprint { display: none; }
-@media print { header, main, #said { display: none !important; } #noprint { display: block; } }
+@media print { header, main, #said, #confirm { display: none !important; } #noprint { display: block; } }
