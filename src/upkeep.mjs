@@ -28,7 +28,6 @@ export function backupSettings(env, data) {
 
 /** One backup, restored once to prove it works, and the oldest beyond `keep` removed. Why it failed is kept for the admin page. */
 export function autoBackup(data, { to, passFile, keep }, now = () => Date.now()) {
-  let made = null;
   const tell = why => { const s = openStore(data, now, { make: false }); try { s.backupProblem(why); } finally { s.close(); } };
   try {
     const pass = readFileSync(passFile, 'utf8').replace(/\r?\n$/, '');
@@ -37,13 +36,11 @@ export function autoBackup(data, { to, passFile, keep }, now = () => Date.now())
     /* (left by a check that was cut off: it holds the keys) */
     for (const f of readdirSync(data)) if (f.startsWith(CHECKING)) rmSync(join(data, f), { recursive: true, force: true });
     const name = `pdfbrick-rights-${new Date(now()).toISOString().slice(0, 19).replace('T', '-').replaceAll(':', '')}.bak`, file = join(to, name);
-    const { documents } = backup(data, file, pass, now); made = file;
-    if (checkBackup(file, pass, data).documents !== documents) throw new Error('The backup does not hold every document.');
-    made = null;
+    const { documents } = backup(data, file, pass, now, n => { if (checkBackup(file, pass, data).documents !== n) throw new Error('The backup does not hold every document.'); });
     const old = readdirSync(to).filter(f => NAMED.test(f)).sort().slice(0, -keep);
     for (const f of old) rmSync(join(to, f));
     tell(null); return { file, documents, removed: old.length };
-  } catch (e) { if (made) rmSync(made, { force: true }); try { tell(e.message.slice(0, 300)); } catch { /* the data folder itself cannot be written: said below */ } throw e; }
+  } catch (e) { try { tell(e.message.slice(0, 300)); } catch { /* the data folder itself cannot be written: said below */ } throw e; }
 }
 
 /** A day has passed, the last one failed, or the master key is newer than it. */

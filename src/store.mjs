@@ -62,12 +62,12 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
   mkdirSync(dir, { recursive: true });
   /* (asked before anything is written, new keys included) */
   if (existsSync(join(dir, 'rights.db'))) {
-    const was = new DatabaseSync(join(dir, 'rights.db')); let form; try { form = was.prepare('PRAGMA user_version').get().user_version; } finally { was.close(); }
+    const was = new DatabaseSync(join(dir, 'rights.db')); let form; try { was.exec('PRAGMA busy_timeout = 5000'); form = was.prepare('PRAGMA user_version').get().user_version; } finally { was.close(); }
     if (form > FORM) throw new Error('This data folder was used by a newer version of the server. Start that version, or a newer one. Nothing was changed.');
   }
   let keys = anyKeys(dir) ?? firstKeys(dir);
   const db = new DatabaseSync(join(dir, 'rights.db'));
-  db.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
+  db.exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, hash TEXT NOT NULL, role TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, title TEXT NOT NULL, owner TEXT NOT NULL REFERENCES users(id), key TEXT NOT NULL, created INTEGER NOT NULL, revoked INTEGER);

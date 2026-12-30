@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { connect } from 'node:tls';
 import { tmpdir } from 'node:os';
@@ -33,6 +33,34 @@ test('automatic backups are checked, the oldest go and nothing else, and a failu
   assert.equal(checkBackup(join(to, files[2]), PHRASE).documents, 1); assert.equal(s.status().backupProblem, null); assert.equal(s.status().lastBackup, clock);
   writeFileSync(passFile, 'short'); clock += DAY; assert.throws(() => autoBackup(join(d, 'data'), set, now), /12/); assert.equal(readdirSync(to).length, 3);
   s.close();
+}));
+test('a backup that fails its check is not kept and not counted; the one before it stays the last', () => folder(async d => {
+  let clock = Date.UTC(2030, 0, 1); const now = () => clock, s = withStore(d, now), root = await admin(s); s.addDoc(root, { title: 'Plan', key: KEY });
+  const to = join(d, 'backups'), set = { to, passFile: join(d, 'pass.txt'), keep: 2 }; mkdirSync(to); writeFileSync(set.passFile, PHRASE); autoBackup(join(d, 'data'), set, now);
+  const first = clock, made = () => s.status().lastBackup, kept = readdirSync(to); assert.equal(made(), first); clock += DAY;
+  /* (the disk gives back something else than what was written) */
+  writeFileSync(join(d, 'bad.mjs'), `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; const was = fs.readFileSync;
+    fs.readFileSync = (f, ...a) => { const b = was(f, ...a); if (String(f).endsWith('.bak')) b[b.length - 9] ^= 1; return b; }; syncBuiltinESMExports();
+    const { autoBackup } = await import(${JSON.stringify(new URL('../src/upkeep.mjs', import.meta.url).href)}); autoBackup(process.argv[2], ${JSON.stringify(set)}, () => ${clock});`);
+  const r = spawnSync(process.execPath, [join(d, 'bad.mjs'), join(d, 'data')], { encoding: 'utf8' }); assert.notEqual(r.status, 0); assert.match(r.stderr, /damaged/);
+  assert.deepEqual(readdirSync(to), kept); assert.equal(made(), first); assert.match(s.status().backupProblem, /damaged/); s.close();
+}));
+test('a backup stopped at any step can be made again under the same name, and what it left goes', { timeout: 400_000 }, () => folder(async d => {
+  const s = withStore(d), root = await admin(s); s.addDoc(root, { title: 'One', key: KEY }); s.close(); const data = join(d, 'data');
+  writeFileSync(join(d, 'cut.mjs'), `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; let left = 0;
+    for (const f of ['openSync', 'writeFileSync', 'renameSync', 'rmSync']) { const was = fs[f]; fs[f] = (...a) => { if (left && !--left) process.exit(9); return was(...a); }; } syncBuiltinESMExports();
+    const { backup } = await import(${JSON.stringify(new URL('../src/backup.mjs', import.meta.url).href)}); left = Number(process.argv[2]); backup(${JSON.stringify(data)}, process.argv[3], ${JSON.stringify(PHRASE)});`);
+  const cut = n => new Promise(done => spawn(process.execPath, [join(d, 'cut.mjs'), String(n), join(d, `b${n}.bak`)], { stdio: 'ignore' }).on('exit', done));
+  const ends = []; for (let n = 1; !ends.includes(0); n += 4) ends.push(...await Promise.all([n, n + 1, n + 2, n + 3].map(cut)));
+  assert.ok(ends.every(c => c === 9 || c === 0), ends.join()); const cuts = ends.filter(c => c === 9).length, left = n => readdirSync(d).filter(f => f.startsWith(`b${n}.bak.`)), old = new Date(Date.now() - 2 * 3_600_000); let parts = 0;
+  for (const f of readdirSync(data).filter(f => f.startsWith('copy-'))) utimesSync(join(data, f), old, old);
+  for (const [i, end] of ends.entries()) {
+    const n = i + 1, file = join(d, `b${n}.bak`), half = left(n); if (end === 0 || (existsSync(file) && !half.length)) { assert.ok(existsSync(file)); continue; }
+    /* (where nothing was written yet there is nothing to stand in the way) */
+    if (!half.length) continue; parts += half.length; for (const f of half) utimesSync(join(d, f), old, old);
+    backup(data, file, PHRASE); assert.deepEqual(left(n), []); assert.equal(checkBackup(file, PHRASE).documents, 1);
+  }
+  assert.ok(cuts >= 4 && parts >= 1, `${cuts} ${parts}`); backup(data, join(d, 'last.bak'), PHRASE); assert.deepEqual(readdirSync(data).filter(f => f.startsWith('copy-')), []);
 }));
 test('a restore stopped at any step starts no server, and restoring again brings everything back', { timeout: 400_000 }, () => folder(async d => {
   const s = withStore(d), root = await admin(s); for (const title of ['One', 'Two']) s.addDoc(root, { title, key: KEY }); s.close(); const file = join(d, 'b.bak'); backup(join(d, 'data'), file, PHRASE);

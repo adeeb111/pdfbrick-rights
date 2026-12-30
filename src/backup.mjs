@@ -3,7 +3,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 /* (rights.db-wal holds the last changes of the old database: beside a restored one it would be read into it) */
 const OURS = /^(rights\.db|keys\.)/;
@@ -13,19 +13,28 @@ import { writePrivate } from './keys.mjs';
 const MARK = Buffer.from('PDFBRICK-RIGHTS-BACKUP-1\n'), MIN = 12;
 const derive = (pass, salt) => scryptSync(pass.normalize('NFKC'), salt, 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 });
 
-export function backup(dir, to, passphrase, now) {
+/* What a backup that was cut off leaves behind: half a file beside the finished ones, and a copy of the database. Every try
+   has names of its own, so such a file never stands in the way, and one that is an hour old belongs to nobody any more. */
+const HALF = /\.bak\.[0-9a-f]{12}\.part$/, COPY = /^copy-[0-9a-f]{12}\.tmp$/, HOUR = 3_600_000;
+const sweep = (dir, mine) => { for (const f of readdirSync(dir)) if (mine(f)) try { if (Date.now() - statSync(join(dir, f)).mtimeMs > HOUR) rmSync(join(dir, f), { force: true }); } catch { /* (next time) */ } };
+
+/** `check`: looks at the finished file before it counts as made. When it throws, the file goes and nothing is recorded. */
+export function backup(dir, to, passphrase, now, check) {
   if (passphrase.length < MIN) throw new Error(`The passphrase needs ${MIN} letters or more.`);
   if (existsSync(to)) throw new Error('There is already a file with this name.');
-  const store = openStore(dir, now, { make: false }), copy = join(dir, `copy-${randomBytes(6).toString('hex')}.tmp`);
+  const store = openStore(dir, now, { make: false }), mine = randomBytes(6).toString('hex'), copy = join(dir, `copy-${mine}.tmp`), part = `${to}.${mine}.part`;
   try {
+    sweep(dir, f => COPY.test(f)); sweep(dirname(resolve(to)), f => f.startsWith('pdfbrick-rights-') ? HALF.test(f) : f.startsWith(`${basename(to)}.`) && /^[0-9a-f]{12}\.part$/.test(f.slice(basename(to).length + 1)));
     const { keys, documents, at } = store.snapshot(copy), db = readFileSync(copy);
     const salt = randomBytes(16), iv = randomBytes(12), c = createCipheriv('aes-256-gcm', derive(passphrase, salt), iv).setAAD(MARK);
     const head = Buffer.from(JSON.stringify(keys)), size = Buffer.alloc(4); size.writeUInt32BE(head.length);
     const body = Buffer.concat([c.update(size), c.update(head), c.update(db), c.final()]);
-    writePrivate(`${to}.part`, Buffer.concat([MARK, salt, iv, c.getAuthTag(), body]), 'wx');
-    renameSync(`${to}.part`, to);
+    writePrivate(part, Buffer.concat([MARK, salt, iv, c.getAuthTag(), body]), 'wx');
+    if (existsSync(to)) throw new Error('There is already a file with this name.');
+    renameSync(part, to);
+    try { check?.(documents); } catch (e) { rmSync(to, { force: true }); throw e; }
     store.backedUp(at); return { documents, folder: resolve(dir) };
-  } finally { rmSync(copy, { force: true }); store.close(); }
+  } finally { for (const f of [copy, part]) try { rmSync(f, { force: true }); } catch { /* (swept up later) */ } store.close(); }
 }
 
 const wipe = dir => { for (const f of readdirSync(dir)) if (OURS.test(f)) rmSync(join(dir, f), { force: true, maxRetries: 5, retryDelay: 100 }); };

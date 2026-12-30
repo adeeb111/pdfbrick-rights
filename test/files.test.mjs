@@ -3,6 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -118,6 +119,14 @@ test('a link gives the file without signing in, as often as it says, and only it
   const end = await link(id), old = await link(id, { until: clock + 1000 }), gone = await kept(), none = await link(gone.id); await call('Rosa Lane', 'DELETE', `docs/${id}/file/links/${end.id}`); await call('Rosa Lane', 'DELETE', `docs/${gone.id}/file`); clock += 2000;
   for (const s of [end.secret, old.secret, none.secret, randomBytes(32).toString('base64url'), 'x', null, 7]) for (const what of ['look', 'get']) assert.deepEqual(await byLink(s, what), over);
   const one = await link(id, { times: 1 }), both = await Promise.all([byLink(one.secret), byLink(one.secret)]); assert.equal(both.filter(x => x.status === 200).length, 1); clock += 16 * 60_000;
+});
+test('whoever hangs up right after the last byte has the file, so it counts', async () => {
+  const { id, file } = await kept(), l = await link(id, { times: 1000 }), body = JSON.stringify({ secret: l.secret }), { port } = new URL(base); let whole = 0;
+  for (let i = 0; i < 80; i++) await new Promise((yes, no) => {
+    let n = 0, head = ''; const s = connect(port, '127.0.0.1', () => s.write(`POST /api/files/link/get HTTP/1.1\r\nHost: ${new URL(base).host}\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`));
+    s.on('error', no); s.on('data', c => { if (n || head.includes('\r\n\r\n')) n += c.length; else { head += c.toString('latin1'); const at = head.indexOf('\r\n\r\n'); if (at >= 0) n = head.length - at - 4; } if (n >= file.length) { whole++; s.destroy(); yes(); } });
+  });
+  assert.equal(whole, 80); let used = 0; await until(async () => (used = (await about(id)).links[0].used) === 80).catch(() => {}); assert.equal(used, 80);
 });
 test('wrong links make the address wait, and no way in for guessing them; signing in still works', async () => {
   const { id } = await kept(), l = await link(id); for (let i = 0; i < 30; i++) assert.equal((await byLink(randomBytes(32).toString('base64url'), 'look')).status, 404);
