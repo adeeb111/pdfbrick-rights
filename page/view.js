@@ -3,6 +3,7 @@
    drawn as pictures: there is no copying, printing or saving here. (Like any screen, it can still be photographed.) */
 import { sealedIn, unseal } from '/sealed.js';
 import { saidInAddress } from '/said.js';
+import { signInForm } from '/code.js';
 const $ = s => document.querySelector(s), main = $('main');
 let token = sessionStorage.getItem('rights'), open = null, turn = 0, zoom = 1, pdfium = null;
 
@@ -124,10 +125,8 @@ function mark(g, w, h, name) {
 const signedOut = () => { turn++; token = null; sessionStorage.removeItem('rights'); signIn(); };
 function signIn() {
   $('header').hidden = true; main.className = '';
-  main.replaceChildren(el('form', { className: 'card signin', onsubmit: async e => {
-    e.preventDefault(); const f = new FormData(e.target), b = e.submitter; if (b) b.disabled = true;
-    try { token = (await api('login', { name: f.get('name'), password: f.get('password') })).token; sessionStorage.setItem('rights', token); say(''); choose(); } catch (x) { say(x.message, true); if (b) b.disabled = false; }
-  } }, el('h1', {}, 'Read a document'), el('label', { htmlFor: 'n' }, 'Name'), el('input', { id: 'n', name: 'name', required: true, autocomplete: 'username' }), el('label', { htmlFor: 'p' }, 'Password'), el('input', { id: 'p', name: 'password', type: 'password', required: true, autocomplete: 'current-password' }), el('button', { className: 'go' }, 'Sign in')), company ? el('p', { className: 'signin' }, el('a', { className: 'button', href: '/sso/start?to=view' }, `Sign in with ${company}`)) : '');
+  /* (an account that still has to set up its phone code does that on the other page, which has the same session) */
+  signInForm({ el, title: 'Read a document', send: v => api('login', v), say, company, to: '/sso/start?to=view', done: v => { token = v.token; sessionStorage.setItem('rights', token); if (v.setUp) location.href = '/'; else choose(); } });
 }
 function choose() {
   $('header').hidden = false; for (const b of ['less', 'more', 'close']) $(`#${b}`).hidden = true;

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { Refused } from './store.mjs';
 
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', wasm: 'application/wasm' };
-const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ['/sso', 'sso.html'], ...['sso.js', 'admin.js', 'said.js', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm'].map(f => [`/${f}`, f])]
+const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ['/sso', 'sso.html'], ...['sso.js', 'admin.js', 'said.js', 'code.js', 'qr.js', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm'].map(f => [`/${f}`, f])]
   .map(([path, file]) => [path, { type: TYPES[file.split('.').pop()], body: readFileSync(new URL(`../page/${file}`, import.meta.url)),
     /* (the reader needs WebAssembly, and its engine is large and changes only with the server's version) */
     ...(path === '/view' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } : {}),
@@ -31,7 +31,7 @@ async function bodyOf(req) {
 function guard(most, now) {
   const seen = new Map(), WINDOW = 15 * 60 * 1000;
   return {
-    check(k) { const s = seen.get(k); if (s && s.at + WINDOW > now() && s.n >= most) throw new Refused(429, 'wait', 'Too many wrong passwords. Wait 15 minutes and try again.'); },
+    check(k) { const s = seen.get(k); if (s && s.at + WINDOW > now() && s.n >= most) throw new Refused(429, 'wait', 'Too many wrong passwords or codes. Wait 15 minutes and try again.'); },
     miss(k) {
       const s = seen.get(k);
       if (!s || s.at + WINDOW <= now()) seen.set(k, { at: now(), n: 1 }); else s.n++;
@@ -44,7 +44,7 @@ function guard(most, now) {
 }
 
 export function rightsServer(store, { tls, company = null, proxy = false, now = () => Date.now() } = {}) {
-  const byName = guard(5, now), byAddress = guard(30, now);
+  const byName = guard(5, now), byAddress = guard(30, now), byCode = guard(10, now);
   let checking = 0;
   /** Where a request comes from. Behind a proxy: the address that proxy saw and wrote last. One home or office has a whole IPv6 network, so only its first half counts. */
   const fromWhere = req => {
@@ -74,14 +74,16 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
       if (path === '/api/sso/answer') { company.answer(b.ticket, b.yes, req.headers.cookie); return {}; }
     }
     if (is('POST', /^\/api\/login$/)) {
-      const { name, password } = await bodyOf(req), from = fromWhere(req), who = `${from} ${String(name).normalize('NFKC').trim().toLowerCase().slice(0, 80)}`;
+      const { name, password, code } = await bodyOf(req), from = fromWhere(req), who = `${from} ${String(name).normalize('NFKC').trim().toLowerCase().slice(0, 80)}`;
       byName.check(who); byAddress.check(from);
       /* (each check takes 64 MB for a moment: only a few at a time) */
       if (checking >= 4) throw new Refused(503, 'busy', 'The server is busy. Try again in a moment.');
       checking++;
       /* (counted before the answer, so many tries sent at once are counted too) */
       byName.miss(who); byAddress.miss(from);
-      try { const got = await store.login(name, password); byName.clear(who); byAddress.back(from); return got; } finally { checking--; }
+      try { const got = await store.login(name, password, code, byCode); byName.clear(who); byAddress.back(from); return got; }
+      /* (the password was right and the code is still to come: not a wrong try) */
+      catch (e) { if (e instanceof Refused && e.code === 'code-needed') { byName.back(who); byAddress.back(from); } throw e; } finally { checking--; }
     }
     if (is('POST', /^\/api\/still$/)) return store.stillGood(await bodyOf(req));
     const token = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization ?? '')?.[1], still = () => store.session(token), me = still();
@@ -89,7 +91,15 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
     /* (a request can take its time to arrive: whether the person is still signed in is asked again once it is all here) */
     const body = async () => { const b = await bodyOf(req); still(); return b; };
     if (is('POST', /^\/api\/logout$/)) { store.logout(token); return {}; }
-    if (is('GET', /^\/api\/me$/)) return { name: me.name, role: me.role, company: !!me.company };
+    if (is('GET', /^\/api\/me$/)) return { name: me.name, role: me.role, company: !!me.company, setUp: me.setUp };
+    if (is('GET', /^\/api\/second$/)) return store.secondStep(me);
+    if ((m = is('POST', /^\/api\/second\/(start|confirm|off)$/))) {
+      const b = await body(), who = `own ${me.id}`; byName.check(who); byName.miss(who);
+      const got = m[1] === 'start' ? await store.startSecond(me, b.password) : m[1] === 'confirm' ? store.confirmSecond(me, b.code) : store.endSecond(me, b.code);
+      byName.clear(who); return got ?? {};
+    }
+    /* (everything else waits until the second step this server asks for is there) */
+    if (me.setUp) throw new Refused(403, 'code-setup', 'This server needs a second step for signing in. Open its page in a browser, sign in and set it up.');
     if (is('GET', /^\/api\/users$/)) { admin(me); return { users: store.users() }; }
     if (is('POST', /^\/api\/users$/)) { admin(me); return store.addUser(me.name, await body(), still); }
     if ((m = is('PATCH', /^\/api\/users\/([\w-]{36})$/))) { admin(me); await store.changeUser(me, m[1], await body(), still); return {}; }

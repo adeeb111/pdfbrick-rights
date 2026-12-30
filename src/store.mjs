@@ -5,6 +5,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, 
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { address, base32, newSecret, paperCodes, paperForm, stepOf } from './codes.mjs';
 import { anyKeys, firstKeys, keysNamed, madeKeys, prepareNext, isSigned, publicOf, signed } from './keys.mjs';
 
 const derive = promisify(scrypt);
@@ -50,7 +51,7 @@ const folded = name => name.normalize('NFKC').trim().toLowerCase();
 const RESERVED = /^(this computer$|group\s)/;
 
 /** `make`: only starting the server and adding its first admin may begin a new one. Any other command in the wrong folder must say so. */
-export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
+export function openStore(dir, now = () => Date.now(), { make = true, second = 'optional' } = {}) {
   if (!make && !existsSync(join(dir, 'rights.db'))) throw new Error(`There is no server in ${resolve(dir)}. Set RIGHTS_DATA to its data folder.`);
   mkdirSync(dir, { recursive: true });
   /* (asked before anything is written, new keys included) */
@@ -76,6 +77,8 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
   /* (a database made before names could be shown on the pages) */
   if (!q('PRAGMA table_info(docs)').all().some(c => c.name === 'watermark')) db.exec('ALTER TABLE docs ADD COLUMN watermark INTEGER NOT NULL DEFAULT 0');
   if (!q('PRAGMA table_info(users)').all().some(c => c.name === 'sso')) db.exec('ALTER TABLE users ADD COLUMN sso TEXT');
+  /* (the second step: its secret, sealed like a document's key; the last code used; what is left of the codes on paper, hashed) */
+  if (!q('PRAGMA table_info(users)').all().some(c => c.name === 'code')) db.exec('ALTER TABLE users ADD COLUMN code TEXT; ALTER TABLE users ADD COLUMN code_last INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN paper TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_sso ON users (sso)');
   if (!q('PRAGMA table_info(sessions)').all().some(c => c.name === 'device')) db.exec('ALTER TABLE sessions ADD COLUMN device TEXT');
   for (const table of ['users', 'groups']) if (!q(`PRAGMA table_info(${table})`).all().some(c => c.name === 'fold')) {
@@ -192,12 +195,25 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
     return { d, on, licence: { v: 1, doc: d.id, title: d.title, user: me.id, name: me.name, device: on.id, rights: g.rights ? g.rights.split(' ') : [], issued: at, until: g.until, offlineUntil: g.offline ? Math.min(last, g.until ?? last) : null, recheck: RECHECK, watermark: !!d.watermark } };
   };
 
+  /** Whether this account has to set up its second step before it can do anything else. */
+  const mustSet = u => !u.sso && !u.code && (second === 'all' || (second === 'admins' && u.role === 'admin'));
+  const secretOf = u => unseal(`code ${u.id}`, u.code);
+  /** Uses up a code from the phone or from paper: 'phone', 'paper' or null. The same code never counts twice, not even at the same moment. */
+  const useCode = (u, code) => together(() => {
+    const x = again(u.id); if (!x?.code || x.code !== u.code) return null;
+    const step = stepOf(secretOf(x), code, now(), x.code_last);
+    if (step !== null) { q('UPDATE users SET code_last = ? WHERE id = ?').run(step, x.id); return 'phone'; }
+    const p = paperForm(code), left = JSON.parse(x.paper ?? '[]'), h = p && sha(`${x.id} ${p}`); if (!p || !left.includes(h)) return null;
+    q('UPDATE users SET paper = ? WHERE id = ?').run(JSON.stringify(left.filter(c => c !== h)), x.id); return 'paper';
+  });
+  /* set up but not confirmed yet, for 10 minutes */
+  const setups = new Map();
   const begin = (u, how) => {
     const token = randomBytes(32).toString('base64url'), expires = now() + SESSION_MS;
     q('DELETE FROM sessions WHERE expires <= ?').run(now());
     q('INSERT INTO sessions (token, user, expires) VALUES (?, ?, ?)').run(sha(token), u.id, expires);
     log(u.name, how);
-    return { token, expires, name: u.name, role: u.role };
+    return { token, expires, name: u.name, role: u.role, ...(mustSet(u) && { setUp: true }) };
   };
 
   return {
@@ -213,12 +229,15 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
       log(by, 'account added', null, `${n} (${role})`);
       return { id, name: n, role };
     },
-    users: () => q('SELECT id, name, role, active, created, sso IS NOT NULL AS company FROM users ORDER BY name').all().map(u => ({ ...u, active: !!u.active, company: !!u.company })),
-    async changeUser(me, id, { active, role, password }, still = () => {}) {
+    users: () => q('SELECT id, name, role, active, created, sso IS NOT NULL AS company, code IS NOT NULL AS second FROM users ORDER BY name').all().map(u => ({ ...u, active: !!u.active, company: !!u.company, second: !!u.second })),
+    async changeUser(me, id, { active, role, password, second: step }, still = () => {}) {
       let u = again(String(id));
       if (!u) throw new Refused(404, 'not-found', 'There is no such account.');
       if (role !== undefined && !ROLES.includes(role)) throw bad('The role is not known.');
       if (active !== undefined && typeof active !== 'boolean') throw bad('On or off is needed.');
+      /* (for someone who lost the phone and the paper. One's own is taken off with a code, so a session left open is not enough) */
+      if (step !== undefined && step !== false) throw bad('It can only be taken off here.');
+      if (step === false && u.id === me.id) throw bad('Take off your own second step on your account page.');
       const noPassword = () => { if (u.sso && password !== undefined) throw new Refused(409, 'company-account', 'This person signs in with the company account and has no password here.'); };
       noPassword();
       const hash = password === undefined ? null : await hashPassword(checkPassword(password)); still();
@@ -228,17 +247,50 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
         const on = active ?? !!u.active, as = role ?? u.role;
         if (u.role === 'admin' && u.active && (!on || as !== 'admin') && admins() < 2) throw new Refused(409, 'last-admin', 'This is the last admin. Make someone else an admin first.');
         q('UPDATE users SET active = ?, role = ?, hash = ? WHERE id = ?').run(on ? 1 : 0, as, hash ?? u.hash, u.id);
-        if (!on || password !== undefined || as !== u.role) q('DELETE FROM sessions WHERE user = ?').run(u.id);
-        log(me.name, 'account changed', null, `${u.name}: ${[active !== undefined && (on ? 'on' : 'off'), role && `role ${role}`, password !== undefined && 'new password'].filter(Boolean).join(', ')}`);
+        if (step === false) q('UPDATE users SET code = NULL, paper = NULL WHERE id = ?').run(u.id);
+        if (!on || password !== undefined || as !== u.role || step === false) q('DELETE FROM sessions WHERE user = ?').run(u.id);
+        log(me.name, 'account changed', null, `${u.name}: ${[active !== undefined && (on ? 'on' : 'off'), role && `role ${role}`, password !== undefined && 'new password', step === false && 'second step taken off'].filter(Boolean).join(', ')}`);
       });
     },
-    async login(name, password) {
+    /** `tries`: counts wrong codes for one account, from wherever they come. */
+    async login(name, password, code, tries = { check() {}, miss() {}, clear() {} }) {
       const u = typeof name === 'string' && name.trim() && name.length <= 80 ? q('SELECT * FROM users WHERE fold = ? ORDER BY name = ? COLLATE BINARY DESC').get(folded(name), name.normalize('NFKC').trim()) : undefined;
       const right = await samePassword(typeof password === 'string' ? password.slice(0, 200) : '', u?.hash ?? NOBODY);
       /* (asked again: the account could have been turned off, or its password changed, while the password was checked) */
       const still = u && q('SELECT active, hash FROM users WHERE id = ?').get(u.id);
       if (!u || u.sso || !right || !still?.active || still.hash !== u.hash) { log(u?.name ?? null, 'sign-in refused'); throw new Refused(401, 'wrong-password', 'The name or password is wrong.'); }
-      return begin(u, 'signed in');
+      const x = again(u.id); if (!x.code) return begin(x, 'signed in');
+      if (code === undefined || code === null || code === '') throw new Refused(401, 'code-needed', 'Type the code from your phone.');
+      /* (counted before it is looked at, so many sent at once are counted too) */
+      tries.check(x.id); tries.miss(x.id);
+      const how = useCode(x, code); if (!how) { log(x.name, 'sign-in refused', null, 'wrong code'); throw new Refused(401, 'wrong-code', 'The code is wrong or was used already. Wait for the next one.'); }
+      tries.clear(x.id); return begin(x, how === 'paper' ? 'signed in with a code on paper' : 'signed in');
+    },
+    /** One's own second step: whether it is on, whether it has to be, and how many codes on paper are left. */
+    secondStep(me) { const u = again(me.id); return { on: !!u.code, must: mustSet(u), needed: !u.sso && (second === 'all' || (second === 'admins' && u.role === 'admin')), left: JSON.parse(u.paper ?? '[]').length }; },
+    async startSecond(me, password) {
+      const u = again(me.id); if (u.sso) throw new Refused(409, 'company-account', 'You sign in with the company account, which has a second step of its own.');
+      if (!await samePassword(typeof password === 'string' ? password.slice(0, 200) : '', u.hash)) { log(me.name, 'second step refused', null, 'wrong password'); throw new Refused(403, 'wrong-password', 'The password is wrong.'); }
+      if (again(u.id).code) throw new Refused(409, 'code-on', 'The second step is on already.');
+      const secret = newSecret(); setups.set(u.id, { secret, end: now() + 600_000 });
+      return { secret: base32(secret), address: address(secret, u.name) };
+    },
+    /** On from the first right code: that proves the phone has it. The codes on paper are shown this once. */
+    confirmSecond(me, code) {
+      const s = setups.get(me.id); if (!s || s.end <= now()) { setups.delete(me.id); throw new Refused(409, 'code-late', 'This took too long. Start again.'); }
+      const step = stepOf(s.secret, code, now()); if (step === null) throw new Refused(403, 'wrong-code', 'The code is wrong. Look at your phone again.');
+      const codes = paperCodes(); setups.delete(me.id);
+      together(() => {
+        if (!q('UPDATE users SET code = ?, code_last = ?, paper = ? WHERE id = ? AND code IS NULL AND active = 1 AND sso IS NULL').run(seal(`code ${me.id}`, s.secret), step, JSON.stringify(codes.map(c => sha(`${me.id} ${paperForm(c)}`))), me.id).changes) throw new Refused(409, 'changed-meanwhile', 'The account was changed meanwhile. Sign in again.');
+        /* (whoever signed in with the password alone is signed out) */
+        q('DELETE FROM sessions WHERE user = ? AND token <> ?').run(me.id, me.session); log(me.name, 'second step on');
+      });
+      return { codes };
+    },
+    endSecond(me, code) {
+      const u = again(me.id); if (!u.code) return;
+      if (!useCode(u, code)) { log(me.name, 'second step refused', null, 'wrong code'); throw new Refused(403, 'wrong-code', 'The code is wrong or was used already. Wait for the next one.'); }
+      q('UPDATE users SET code = NULL, paper = NULL WHERE id = ?').run(u.id); log(me.name, 'second step off');
     },
     /** The account of someone the company sign-in vouches for, made on their first visit: a reader, who can open nothing until given access. */
     async ssoUser(sso, wanted, grow) {
@@ -273,7 +325,7 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
         if (!u || u.sso) throw new Refused(403, 'join-over', 'This link was used already or is too old. Ask for a new one.');
         if (!u.active) throw new Refused(403, 'account-off', 'Your account is turned off.');
         if (q('SELECT 1 FROM users WHERE sso = ?').get(sso)) throw new Refused(409, 'joined-elsewhere', 'Your company account already belongs to another account here. Ask the person who manages the server.');
-        q('DELETE FROM joins WHERE user = ?').run(u.id); q('DELETE FROM sessions WHERE user = ?').run(u.id); q('UPDATE users SET sso = ? WHERE id = ?').run(sso, u.id);
+        q('DELETE FROM joins WHERE user = ?').run(u.id); q('DELETE FROM sessions WHERE user = ?').run(u.id); q('UPDATE users SET sso = ?, code = NULL, paper = NULL WHERE id = ?').run(sso, u.id);
         log(u.name, 'joined to the company account'); return { id: u.id, name: u.name };
       });
     },
@@ -282,9 +334,9 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
       return begin(u, 'signed in with the company account');
     },
     session(token) {
-      const s = token && q('SELECT u.id, u.name, u.role, u.sso IS NOT NULL AS company, s.token AS session FROM sessions s JOIN users u ON u.id = s.user WHERE s.token = ? AND s.expires > ? AND u.active = 1').get(sha(token), now());
+      const s = token && q('SELECT u.id, u.name, u.role, u.sso IS NOT NULL AS company, u.sso, u.code, s.token AS session FROM sessions s JOIN users u ON u.id = s.user WHERE s.token = ? AND s.expires > ? AND u.active = 1').get(sha(token), now());
       if (!s) throw new Refused(401, 'sign-in', 'Sign in first.');
-      return s;
+      const { sso, code, ...me } = s; return { ...me, setUp: mustSet({ sso, code, role: s.role }) };
     },
     logout(token) { q('DELETE FROM sessions WHERE token = ?').run(sha(token)); },
     addDoc(me, { title, key, people: list = [], watermark = false }) {
@@ -434,7 +486,7 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
     backedUp() { setMeta('backup', now()); log('this computer', 'backup made'); },
     endSessions() { q('DELETE FROM sessions').run(); log('this computer', 'restored from a backup'); },
     /** Reads every document key once; how many there are. */
-    checkKeys() { const all = q('SELECT id, key FROM docs').all(); for (const d of all) if (unseal(d.id, d.key).length !== 32) throw new Error('A document key is damaged.'); return all.length; },
+    checkKeys() { const all = q('SELECT id, key FROM docs').all(); for (const d of all) if (unseal(d.id, d.key).length !== 32) throw new Error('A document key is damaged.'); for (const u of q('SELECT * FROM users WHERE code IS NOT NULL').all()) secretOf(u); return all.length; },
     /** A new master key: every document key is written again under it. Documents and licences stay as they are. */
     newMasterKey() {
       let n = 0;
@@ -442,6 +494,7 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
         const old = current(), made = madeKeys(old.signing);
         prepareNext(dir, made);
         for (const d of q('SELECT id, key FROM docs').all()) { q('UPDATE docs SET key = ? WHERE id = ?').run(seal(d.id, unseal(d.id, d.key, old), made), d.id); n++; }
+        for (const u of q('SELECT id, code FROM users WHERE code IS NOT NULL').all()) q('UPDATE users SET code = ? WHERE id = ?').run(seal(`code ${u.id}`, unseal(`code ${u.id}`, u.code, old), made), u.id);
         setMeta('keys', made.id); setMeta('keys-made', now()); log('this computer', 'new master key', null, `${n} documents`);
       });
       current(); return n;
@@ -449,11 +502,11 @@ export function openStore(dir, now = () => Date.now(), { make = true } = {}) {
     async resetPassword(name, password) {
       const u = person(name); if (!u) throw new Error(`There is no account named ${name}.`);
       const hash = await hashPassword(checkPassword(password));
-      together(() => { q("UPDATE users SET hash = ?, active = 1, role = 'admin', sso = NULL WHERE id = ?").run(hash, u.id); q('DELETE FROM sessions WHERE user = ?').run(u.id); log('this computer', 'admin recovered', null, u.name); });
+      together(() => { q("UPDATE users SET hash = ?, active = 1, role = 'admin', sso = NULL, code = NULL, paper = NULL WHERE id = ?").run(hash, u.id); q('DELETE FROM sessions WHERE user = ?').run(u.id); log('this computer', 'admin recovered', null, u.name); });
     },
     /** 500 at a time, from `before` back. `changes`: without what was opened, refused and signed in, so many of those cannot hide who was given access. */
     log(me, doc, { before, changes } = {}) {
-      const from = Number.isSafeInteger(before) ? before : Number.MAX_SAFE_INTEGER, only = changes ? "AND what NOT IN ('opened', 'refused', 'signed in', 'signed in with the company account', 'sign-in refused', 'password change refused')" : '';
+      const from = Number.isSafeInteger(before) ? before : Number.MAX_SAFE_INTEGER, only = changes ? "AND what NOT IN ('opened', 'refused', 'signed in', 'signed in with the company account', 'signed in with a code on paper', 'sign-in refused', 'second step refused', 'password change refused')" : '';
       if (doc) { const d = managed(me, doc); return q(`SELECT id, at, who, what, about FROM log WHERE doc = ? AND id < ? ${only} ORDER BY id DESC LIMIT 500`).all(d.id, from); }
       if (me.role !== 'admin') throw new Refused(403, 'admin-only', 'Only an admin can do this.');
       return q(`SELECT l.id, l.at, l.who, l.what, l.about, d.title FROM log l LEFT JOIN docs d ON d.id = l.doc WHERE l.id < ? ${only} ORDER BY l.id DESC LIMIT 500`).all(from);

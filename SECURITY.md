@@ -14,6 +14,7 @@ Use **Security, Report a vulnerability** on GitHub if it is offered there. Other
 | Document keys on the server | AES-256-GCM under the master key, each bound to its document. |
 | Licences | Signed by the server (ECDSA P-256). The app checks them against the key inside the document. |
 | Passwords | scrypt (N 65536), each with its own salt. Five wrong ones for a name, or 30, make that address wait. |
+| Second step | Six digits from a phone (RFC 6238), when the person turns it on or the server asks for it. A code works once. Ten wrong ones make the account wait 15 minutes. The secret is under the master key; of the codes on paper only hashes are kept. |
 | Sessions | 256 random bits, 12 hours. Only a hash is stored. Sent in a header, never in a cookie. |
 | Backups | AES-256-GCM, key from the passphrase with scrypt (N 131072). |
 
@@ -27,7 +28,6 @@ Use **Security, Report a vulnerability** on GitHub if it is offered there. Other
 
 ## What is not there yet
 
-- A second step (a code from a phone) for accounts with a password here. With the company sign-in, its own second step counts.
 - Keeping the master key in separate hardware.
 - A history that shows when it was tampered with.
 - A second server that takes over when the first one fails. A restored backup does this by hand.

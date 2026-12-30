@@ -64,6 +64,24 @@ People can also open `/view` on the server's address, sign in and choose the fil
 
 Give access to a group and everyone in it has it, for as long as they are in it. Access given to a person by name comes before their groups, and so does access taken away from them.
 
+## A second step: a code from the phone
+
+After the password, the server asks for six digits from an authenticator app on the person's phone. Anyone with a password
+here turns it on: click your name at the top, then **Phone code**. Scan the picture, type the code, and keep the ten codes on
+paper for when the phone is not there. Each code works once.
+
+| Setting | What it does |
+| --- | --- |
+| `RIGHTS_SECOND_STEP=optional` | Each person decides. This is how it starts |
+| `RIGHTS_SECOND_STEP=admins` | Admins must have it |
+| `RIGHTS_SECOND_STEP=all` | Everyone with a password here must have it |
+
+Someone who must have it and does not yet can only set it up, on this server's page. **Lost phone and paper:** an admin
+presses **Phone lost** under People. For the last admin, `node rights.mjs reset-admin NAME` takes it off. People with the
+company sign-in use that one's second step.
+
+Reading and protecting with PDFBrick needs version 1.5 for such an account; PDFBrick 1.4 cannot ask for the code.
+
 ## Signing in with a company account
 
 Works with Microsoft Entra ID, Keycloak and others that speak OpenID Connect. Register an application there with the redirect address `https://YOUR-ADDRESS/sso/back`, then set:

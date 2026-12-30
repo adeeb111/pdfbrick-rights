@@ -1,5 +1,7 @@
 /* The admin page. Every name and title is put in as text, never as HTML. The session lives in this tab only. */
 import { saidInAddress } from '/said.js';
+import { signInForm } from '/code.js';
+import { qrPicture } from '/qr.js';
 const RIGHTS = [['print', 'Print'], ['copy', 'Copy text'], ['edit', 'Edit'], ['annotate', 'Comment'], ['fill', 'Fill in forms'], ['assemble', 'Move pages'], ['ai', 'AI assistants']];
 const NAMES = Object.fromEntries(RIGHTS), ROLES = [['reader', 'Reader: opens documents'], ['author', 'Author: protects documents too'], ['admin', 'Admin: manages everything']];
 const $ = s => document.querySelector(s), main = $('main');
@@ -22,7 +24,7 @@ async function api(method, path, body) {
   try { r = await fetch(`/api/${path}`, { method, headers: { ...(token && { Authorization: `Bearer ${token}` }), ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) }); }
   catch { throw new Error('The server does not answer.'); }
   const v = await r.json().catch(() => ({}));
-  if (!r.ok) { if (r.status === 401 && token && !path.startsWith('sso/')) { signedOut(); } throw new Error(v.message ?? 'The server had a problem.'); }
+  if (!r.ok) { if (r.status === 401 && token && !path.startsWith('sso/')) { signedOut(); } throw Object.assign(new Error(v.message ?? 'The server had a problem.'), { code: v.code }); }
   return v;
 }
 /** The form for giving access starts from what that person or group has now, so nothing they had is lost unseen. */
@@ -45,14 +47,7 @@ const act = (work, done) => async e => {
 const act2 = (work, done) => async e => { try { await work(e); await show(); say(done); } catch (x) { await show().catch(() => {}); say(x.message, true); } };
 const signedOut = () => { token = me = null; sessionStorage.removeItem('rights'); $('header').hidden = true; signIn(); };
 
-function signIn() {
-  main.replaceChildren(el('form', { className: 'card signin', onsubmit: async e => {
-    e.preventDefault(); const f = new FormData(e.target), b = e.submitter; if (b) b.disabled = true;
-    try { const v = await api('POST', 'login', { name: f.get('name'), password: f.get('password') }); token = v.token; sessionStorage.setItem('rights', token); say(''); await start(); }
-    catch (x) { say(x.message, true); if (b) b.disabled = false; }
-  } }, el('h1', {}, 'PDFBrick Rights'), el('label', { htmlFor: 'n' }, 'Name'), el('input', { id: 'n', name: 'name', required: true, autocomplete: 'username' }),
-  el('label', { htmlFor: 'p' }, 'Password'), el('input', { id: 'p', name: 'password', type: 'password', required: true, autocomplete: 'current-password' }), el('button', { className: 'go' }, 'Sign in')), company ? el('p', { className: 'signin' }, el('a', { className: 'button', href: '/sso/start' }, `Sign in with ${company}`)) : '');
-}
+const signIn = () => signInForm({ el, title: 'PDFBrick Rights', send: v => api('POST', 'login', v), say, company, to: '/sso/start', done: async v => { token = v.token; sessionStorage.setItem('rights', token); await start(); } });
 
 const table = (heads, rows) => el('div', { className: 'scroll' }, el('table', {}, el('thead', {}, el('tr', {}, ...heads.map(h => el('th', {}, h)))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', {}, c ?? '')))))));
 const status = p => p.revoked ? 'Taken away' : !p.active ? 'Account off' : p.until && p.until <= Date.now() ? `Ended ${day(p.until)}` : p.until ? `Until ${day(p.until)}` : 'No end date', offline = h => h ? OFFLINE.find(([n]) => n === h)?.[1] ?? `Offline ${h} hours` : '';
@@ -96,8 +91,8 @@ const PAGES = {
         el('input', { name: 'password', type: 'password', required: true, minLength: 10, placeholder: 'Password, 10 or more', 'aria-label': 'Password, 10 letters or more', className: 'grow', autocomplete: 'new-password' }),
         el('select', { name: 'role', 'aria-label': 'Role' }, ...ROLES.map(([v, l]) => el('option', { value: v }, l))), el('button', { className: 'go' }, 'Add')),
       el('section', { className: 'card' }, table(['Name', 'Role', 'Account', ''], users.map(u => [u.name,
-        el('select', { 'aria-label': `Role of ${u.name}`, onchange: act2(e => api('PATCH', `users/${u.id}`, { role: e.target.value }), 'Role changed.') }, ...ROLES.map(([v]) => el('option', { value: v, selected: v === u.role }, v))), `${u.active ? 'On' : 'Off'}${u.company ? ', company account' : ''}`,
-        el('div', { className: 'row' }, u.company ? null : el('button', { onclick: () => u.name === me.name ? account() : newPassword(u) }, 'New password'), company && !u.company ? el('button', { onclick: () => joinLink(u) }, 'Company sign-in') : null, el('button', { onclick: () => devices(u) }, 'Devices'), el('button', { onclick: act(() => api('PATCH', `users/${u.id}`, { active: !u.active }), u.active ? `${u.name} is signed out and cannot sign in.` : `${u.name} can sign in again.`) }, u.active ? 'Turn off' : 'Turn on'))])))];
+        el('select', { 'aria-label': `Role of ${u.name}`, onchange: act2(e => api('PATCH', `users/${u.id}`, { role: e.target.value }), 'Role changed.') }, ...ROLES.map(([v]) => el('option', { value: v, selected: v === u.role }, v))), `${u.active ? 'On' : 'Off'}${u.company ? ', company account' : u.second ? ', with phone code' : ''}`,
+        el('div', { className: 'row' }, u.company ? null : el('button', { onclick: () => u.name === me.name ? account() : newPassword(u) }, 'New password'), company && !u.company ? el('button', { onclick: () => joinLink(u) }, 'Company sign-in') : null, u.second && u.name !== me.name ? el('button', { onclick: act(async () => { if (!confirm(`Take the phone code off ${u.name}'s account? Do this only when you are sure it is ${u.name} who asks.`)) return false; await api('PATCH', `users/${u.id}`, { second: false }); }, `${u.name} signs in with the password alone and can set up a new phone.`) }, 'Phone lost') : null, el('button', { onclick: () => devices(u) }, 'Devices'), el('button', { onclick: act(() => api('PATCH', `users/${u.id}`, { active: !u.active }), u.active ? `${u.name} is signed out and cannot sign in.` : `${u.name} can sign in again.`) }, u.active ? 'Turn off' : 'Turn on'))])))];
   },
   async groups() {
     const { groups } = await api('GET', 'groups');
@@ -140,8 +135,21 @@ async function devices(u) {
       el('button', { onclick: async () => { try { await api('POST', 'devices', { user: own ? undefined : u.id, id: d.id, off: !d.off }); await devices(u); } catch (x) { say(x.message, true); } } }, d.off ? 'Let in again' : 'Shut out')])) : 'No device yet.'));
   } catch (x) { say(x.message, true); }
 }
+/** The person's own second step: off, being set up, or on. */
+async function second() {
+  try {
+    const s = await api('GET', 'second'), title = 'Phone code', to = kids => { back(title, el('section', { className: 'card signin' }, ...kids)); if (s.must) main.querySelector('button').hidden = true; };
+    const go = (path, then) => async e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), b = e.submitter; if (b) b.disabled = true; try { await then(await api('POST', `second/${path}`, f)); } catch (x) { say(x.message, true); if (b) b.disabled = false; } };
+    const code = () => [el('label', { htmlFor: 'code' }, 'Code from your phone'), el('input', { id: 'code', name: 'code', required: true, autocomplete: 'one-time-code', maxLength: 20 })];
+    if (s.on) return to([el('p', {}, `On. Signing in asks for a code from your phone. ${s.left} of 10 codes on paper are left.`), s.needed ? el('p', { className: 'soft' }, 'This server asks for it. For a new phone, take it off and set it up again.') : '', el('form', { onsubmit: go('off', async () => { await second(); say('Taken off.'); }) }, ...code(), el('button', {}, 'Take it off'))]);
+    const codes = l => { to([el('h2', {}, 'It is on. Keep these codes'), el('p', {}, 'Each one signs you in once when you do not have your phone. Print them or write them down. They are not shown again.'), el('pre', { className: 'paper' }, l.join('\n')), el('button', { onclick: () => print() }, 'Print'), el('button', { className: 'go', onclick: () => { page = 'docs'; start().catch(x => say(x.message, true)); } }, 'I have them')]); main.querySelector('button').hidden = true; };
+    const scan = v => to([el('h2', {}, 'Scan this with your phone'), el('p', {}, 'Open an authenticator app and add an account.'), qrPicture(v.address), el('details', {}, el('summary', {}, 'Type it instead'), el('p', { className: 'key' }, v.secret.match(/.{4}/g).join(' '))), el('form', { onsubmit: go('confirm', r => codes(r.codes)) }, ...code(), el('button', { className: 'go' }, 'Turn on'))]);
+    to([el('p', {}, s.must ? 'This server asks for a second step. After your password you type a code from your phone.' : 'After your password you type a code from your phone. Someone who learns your password still cannot sign in.'), el('form', { onsubmit: go('start', scan) }, ...secret('password', 'Your password', 'current-password').map(x => { if (x.minLength > 0) x.minLength = 1; return x; }), el('button', { className: 'go' }, 'Set it up'))]);
+    if (s.must) say('Set up your phone code to go on.');
+  } catch (x) { say(x.message, true); }
+}
 function account() {
-  back(me.name, me.company ? el('p', { className: 'card' }, 'You sign in with your company account.') : el('form', { className: 'card signin', onsubmit: async e => {
+  back(me.name, me.company ? '' : el('p', {}, el('button', { onclick: second }, 'Phone code')), me.company ? el('p', { className: 'card' }, 'You sign in with your company account.') : el('form', { className: 'card signin', onsubmit: async e => {
     e.preventDefault(); const f = new FormData(e.target);
     try { await api('POST', 'password', { old: f.get('old'), password: f.get('password') }); signedOut(); say('Password changed. Sign in with the new one.'); } catch (x) { say(x.message, true); }
   } }, ...secret('old', 'Old password', 'current-password'), ...secret('password', 'New password, 10 letters or more', 'new-password'), el('button', { className: 'go' }, 'Change password')), el('button', { onclick: () => devices(me) }, 'My devices'));
@@ -153,6 +161,7 @@ async function show() {
 }
 async function start() {
   me = await api('GET', 'me'); page = 'docs';
+  if (me.setUp) { $('header').hidden = true; await second(); return; }
   $('header').hidden = false; $('#me').textContent = me.name;
   document.querySelectorAll('[data-admin]').forEach(b => { b.hidden = me.role !== 'admin'; });
   await show();
