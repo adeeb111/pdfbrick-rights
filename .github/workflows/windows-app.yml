@@ -28,8 +28,8 @@ jobs:
       - run: node --test test/app.test.mjs
       - run: cargo test --locked
         working-directory: app
-      - run: cargo install tauri-cli --version 2.13.0 --locked
-      - run: cargo tauri build -- --locked
+      # (the ready-made program of the same version: building it took longer than everything else together)
+      - run: npx --yes @tauri-apps/cli@2.13.0 build -- --locked
         working-directory: app/src-tauri
       - name: Install it and run it
         run: |
