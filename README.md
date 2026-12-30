@@ -107,6 +107,31 @@ What the assistant looks up (titles, names, history) goes to the AI app you conn
 
 **A script** sends the key as `Authorization: Bearer KEY` to the addresses under `/api/assistant/`. They are listed at the end of `src/parts/assistants.mjs`.
 
+## The Terminal
+
+For people who like to type, and for scripts. **On the page:** open **Terminal** in the menu, or on a phone at the end of **Documents**. Write `help` to see every command, for example:
+
+```
+who "Summer plan"
+give "Summer plan" "Rosa Lane" --may print --until 2030-01-31
+ask who can print
+```
+
+Before something changes, it says what will happen and asks. It is no shell: it starts no program and reads no file, and it can do no more than you can on the other pages. Passwords, phone codes, roles, new accounts and restoring are not in it.
+
+**Without a window**, on any computer with Node 22.13 and a copy of this folder:
+
+```
+node terminal.mjs --server https://rights.example.com who "Summer plan"
+```
+
+There are two ways in:
+
+- **You sign in** when it asks. The password and the phone code are not shown while you type, and nothing is kept on the disk. Without a command it stays open for one after another.
+- **An assistant's key**, for scripts and scheduled tasks: make an assistant (see above) and put its key in `RIGHTS_ASSISTANT_KEY`, or in a file named with `--key-file FILE`. It looks things up; what would change something waits as a suggestion until you say yes on the server's page.
+
+`--json` gives an answer for programs. `--yes` before or after a command does it without asking, and then titles must be written in full. It ends with 0 done, 1 refused or failed, 2 the line is not right, 3 it waits for a yes. A password or key in the command line itself is refused, and so is an address without https, except on this very computer.
+
 ## A second step: a code from the phone
 
 After the password, the server asks for six digits from an authenticator app on the person's phone. Anyone with a password

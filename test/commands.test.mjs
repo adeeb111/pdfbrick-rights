@@ -41,7 +41,7 @@ test('a line is understood, and a wrong one says what to write', () => {
   assert.deepEqual(p(''), ['help', {}, false, false]); assert.deepEqual(p('who -- --json'), ['who', { document: '--json' }, false, false]); assert.deepEqual(p(`who '--json'`), ['who', { document: '--json' }, false, false]); assert.deepEqual(p(['who', 'Summer plan', '--json']), ['who', { document: 'Summer plan' }, true, false]); assert.deepEqual(p(`documents --find '-x'`), ['documents', { find: '-x' }, false, false]);
   for (const [t, words] of [['clsoe x', /Did you mean: close/], ['docments', /Did you mean: documents/], ['zzz', /Write: help/], ['give a b --mya x', /Did you mean: --may/], ['give Summer plan Ben', /one word too many/], ['give a', /WHO is missing/], ['give a b --may', /needs something/], ['give a b --offline soon', /whole number/], ['give a b --may x --may y', /twice/], ['link new a', /--until is missing/], ['"" x', /no command/]]) assert.throws(() => parse(t), e => e.exit === 2 && words.test(e.message), t);
   assert.throws(() => parse('health', { role: 'author' }), /Only an admin/); assert.throws(() => parse('open again x', { helper: true }), /assistant cannot/);
-  for (const t of EXAMPLES) parse(t);
+  for (const [, t] of EXAMPLES) parse(t);
 });
 test('the catalog has the fields of a ShellTool, and nothing that must not be typed', () => {
   const l = catalog(); assert.equal(new Set(l.map(c => c.name)).size, l.length); assert.deepEqual(JSON.parse(JSON.stringify(l)), l);

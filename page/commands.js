@@ -261,7 +261,7 @@ const usable = ({ helper, role } = {}) => ALL.filter(c => (!helper || c.helper |
 /** The commands as data, in the fields of MindBot's ShellTool. `helper`: those an assistant's key can use. */
 export const catalog = (who = {}) => usable(who).filter(c => !who.needs || c.needs === who.needs).map(({ name, group, what, inputs, needs, outputs, changes, time_s }) => ({ name, group, what, needs, inputs: inputs.map(i => ({ ...i })), outputs, ...(changes && { changes }), ...(time_s && { time_s }) }));
 /** Lines to begin with, for people who never typed one. */
-export const EXAMPLES = ['documents', 'requests', 'ask who can print', 'ask what changed since yesterday', 'help'];
+export const EXAMPLES = [['My documents', 'documents'], ['Who waits for an answer?', 'requests'], ['Who may print?', 'ask who may print'], ['What changed since yesterday?', 'ask what changed since yesterday'], ['All commands', 'help']];
 export const usage = c => [c.name, ...c.inputs.filter(i => i.positional).map(i => (i.required ? i.name.toUpperCase() : `[${i.name.toUpperCase()}]`)), ...c.inputs.filter(i => !i.positional).map(i => { const s = `--${i.name}${i.type === 'bool' ? '' : ` ${i.name.toUpperCase()}`}`; return i.required ? s : `[${s}]`; })].join(' ');
 async function help(a, v) {
   const l = usable(a);
