@@ -6,6 +6,7 @@
    node rights.mjs auto-backup         makes one now with the settings for automatic backups below, and checks it
    node rights.mjs check-backup FILE   proves a backup can be restored, and changes nothing
    node rights.mjs restore FILE        puts a backup into an empty data folder, here or on another computer
+   node rights.mjs status              how many documents and accounts, and how the backups are, as JSON for other programs
    node rights.mjs new-master-key      stores every document key under a new master key; make a new backup after
    Settings, as environment variables: RIGHTS_DATA (folder, default ./data), RIGHTS_HOST (default 127.0.0.1),
    RIGHTS_PORT (default 8750), RIGHTS_CERT and RIGHTS_KEY (PEM files for https), RIGHTS_BEHIND_PROXY=1 (https is done by
@@ -49,9 +50,10 @@ if (command === 'add-admin') {
     'auto-backup': async () => { const s = backupSettings(process.env, RIGHTS_DATA); if (!s) throw new Error('Set RIGHTS_BACKUP_DIR and RIGHTS_BACKUP_PASSFILE first.'); const b = autoBackup(RIGHTS_DATA, s); return `Backup of ${b.documents} documents written to ${b.file} and checked.`; },
     'check-backup': async () => `This backup works: ${checkBackup(name, await askPassword('Passphrase: ')).documents} documents.`,
     restore: async () => `Restored ${restore(name, RIGHTS_DATA, await askPassword('Passphrase: ')).documents} documents. Access taken away after this backup was made is back: look through the documents before you start the server.`,
+    status: async () => { const store = openStore(RIGHTS_DATA, undefined, { make: false }); try { return JSON.stringify({ ...store.status(), admins: store.users().filter(u => u.active && u.role === 'admin').length }); } finally { store.close(); } },
     'new-master-key': async () => { const store = openStore(RIGHTS_DATA, undefined, { make: false }); try { return `${store.newMasterKey()} document keys are under a new master key. Older backups still open with their own. Make a new backup now.`; } finally { store.close(); } },
   };
-  if (!Object.hasOwn(COMMANDS, command) || (!name && !['new-master-key', 'auto-backup'].includes(command))) stop('Commands: add-admin NAME, reset-admin NAME, backup FILE, auto-backup, check-backup FILE, restore FILE, new-master-key');
+  if (!Object.hasOwn(COMMANDS, command) || (!name && !['status', 'new-master-key', 'auto-backup'].includes(command))) stop('Commands: add-admin NAME, reset-admin NAME, backup FILE, auto-backup, check-backup FILE, restore FILE, status, new-master-key');
   try { console.log(await COMMANDS[command]()); } catch (e) { stop(e.message); }
 }
 else {

@@ -1,0 +1,85 @@
+# The Windows app: its tests, its installer, and a real installation on this machine that runs a server. Nothing is signed
+# or published; the installer is kept with the run (Actions, the run, Artifacts).
+name: Windows app
+on:
+  push:
+    paths: [app/**, src/**, page/**, rights.mjs, package.json, .github/workflows/windows-app.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run: { shell: pwsh }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4.4.0
+        with: { node-version: '24' }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca   # stable
+      - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0   # v2.8.0
+        with: { workspaces: app }
+      - run: ./app/node.ps1
+      - run: node --test test/app.test.mjs
+      - run: cargo test --locked
+        working-directory: app
+      - run: cargo install tauri-cli --version 2.13.0 --locked
+      - run: cargo tauri build -- --locked
+        working-directory: app/src-tauri
+      - name: Install it and run it
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = @(Get-ChildItem app/target/release/bundle/nsis/*-setup.exe)
+          if ($setup.Count -ne 1) { throw "expected one installer, found $($setup.Count)" }
+          $p = Start-Process $setup[0].FullName -ArgumentList '/S' -PassThru
+          if (-not $p.WaitForExit(180000)) { throw 'the installer does not end' }
+          if ($p.ExitCode) { throw "the installer ended with $($p.ExitCode)" }
+          $dir = "$env:LOCALAPPDATA/PDFBrick Rights"; $exe = "$dir/PDFBrick Rights.exe"
+          if (-not (Test-Path $exe)) { throw 'the app is not where it should be' }
+
+          # an account made with what was installed, as the app makes it
+          $there = Join-Path $env:RUNNER_TEMP 'a home'; $data = "$there/data"
+          New-Item -ItemType Directory $there | Out-Null
+          $env:RIGHTS_DATA = $data
+          'test-only-password' | & "$dir/node.exe" "$dir/server/rights.mjs" add-admin 'Rosa Lane'
+          if ($LASTEXITCODE) { throw 'no account could be made' }
+          Remove-Item Env:RIGHTS_DATA
+
+          # left on this PC by something else: none of it may reach the server
+          $env:RIGHTS_HOST = '0.0.0.0'; $env:NODE_OPTIONS = '--require=C:/not/there.js'
+          $env:PDFBRICK_RIGHTS_HOME = $there
+          $app = Start-Process $exe -PassThru
+          function Answers { try { (Invoke-WebRequest http://127.0.0.1:8750/api/health -TimeoutSec 5 -UseBasicParsing).StatusCode -eq 200 } catch { $false } }
+          $ok = $false; foreach ($i in 1..60) { if (Answers) { $ok = $true; break }; Start-Sleep 1 }
+          if (-not $ok) { Get-ChildItem $there -Recurse | Select-Object FullName; Get-Content "$there/server.log" -ErrorAction SilentlyContinue; throw 'the server does not answer' }
+          if (Get-NetTCPConnection -LocalPort 8750 -State Listen | Where-Object LocalAddress -ne '127.0.0.1') { throw 'the server listens to the network' }
+
+          # a second start ends by itself
+          $second = Start-Process $exe -PassThru
+          if (-not $second.WaitForExit(30000)) { throw 'a second one goes on running' }
+          if ($app.HasExited -or -not (Answers)) { throw 'the first one stopped' }
+
+          # however the app ends, the server ends with it
+          Stop-Process -Id $app.Id -Force
+          $gone = $false; foreach ($i in 1..20) { if (-not (Answers)) { $gone = $true; break }; Start-Sleep 1 }
+          if (-not $gone) { throw 'the server goes on without the app' }
+
+          # nothing was added to what starts with the PC, and taking the program off leaves the keys
+          $run = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Run' -ErrorAction SilentlyContinue
+          if ($run.'PDFBrick Rights') { throw 'it starts with the PC and nobody was asked' }
+          $u = Start-Process "$dir/uninstall.exe" -ArgumentList '/S' -PassThru
+          $null = $u.WaitForExit(120000)
+          foreach ($i in 1..60) { if (-not (Test-Path $exe)) { break }; Start-Sleep 1 }
+          if (Test-Path $exe) { throw 'the program is still there' }
+          foreach ($f in 'keys.json', 'rights.db') { if (-not (Test-Path "$data/$f")) { throw "$f is gone" } }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        if: always()
+        with:
+          name: pdfbrick-rights-windows
+          path: app/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: ignore
