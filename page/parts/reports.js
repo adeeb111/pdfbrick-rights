@@ -66,11 +66,13 @@ export default ({ api, head, link, move, me, day, clock, count, entries, endOf, 
   let typed = '', unsure = null;
   /* (what the ready questions do not cover: loaded only now, and without it everything else works) */
   const found = el('div', { role: 'status' });
-  const further = async text => { found.replaceChildren(el('p', { className: 'soft' }, 'Looking...')); let kids = null; try { const { further: ask } = await import('/asking.js'); kids = await ask(text, { api, link, move, role: me().role }); } catch {} found.replaceChildren(...kids ?? []); if (!kids) say('Not understood. Try other words, or press a question below.', true); };
+  const further = async (text, half = false) => { found.replaceChildren(el('p', { className: 'soft' }, 'Looking...')); let kids = null; try { const { further: ask } = await import('/asking.js'); kids = await ask(text, { api, link, move, role: me().role, half }); } catch {} found.replaceChildren(...kids ?? []); if (!kids && !half) say('Not understood. Try other words, or press a question below.', true); return !!kids; };
   const box = () => { const input = el('input', { name: 'text', type: 'search', value: typed, maxLength: 300, required: true, autocomplete: 'off', placeholder: 'Who can open the summer plan?', 'aria-label': 'Your question' });
     return el('form', { className: 'card row', role: 'search', onsubmit: async e => {
       e.preventDefault(); const b = e.submitter; if (b) b.disabled = true; typed = input.value.trim();
-      try { const r = await api('POST', 'reports/ask', { text: typed }); if (!r.understood) { await further(typed); return; } unsure = r.choices || r.missing || r.odd ? r : null; await move(...route(r)); if (r.odd) say(`Not understood: ${r.odd.join(', ')}. Look whether the rest is right.`, true); }
+      try { const r = await api('POST', 'reports/ask', { text: typed }); if (!r.understood) { await further(typed); return; }
+        /* (words left over: it may be a wish or a "how do I", which only looks like one of the ready questions) */
+        if (r.odd && await further(typed, true)) return; unsure = r.choices || r.missing || r.odd ? r : null; await move(...route(r)); if (r.odd) say(`Not understood: ${r.odd.join(', ')}. Look whether the rest is right.`, true); }
       catch (x) { say(x.message, true); } finally { if (b) b.disabled = false; }
     } }, el('span', { className: 'in grow' }, ico('search'), input), go('forward', 'Ask')); };
   const pages = {
