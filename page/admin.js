@@ -189,9 +189,11 @@ const PAGES = {
       el('section', { className: 'card' }, line('help', 'What is in it, and why?', 'Where everything is kept, in pictures', ['how'])), ...await cards('backupCards')];
   },
   async add() {
-    return [head('Add a person', { up: ['people'] }), el('form', { onsubmit: async e => { e.preventDefault(); const f = new FormData(e.target), b = e.submitter, name = f.get('name').trim(), password = f.get('password'); if (b) b.disabled = true; try { await api('POST', 'users', { name, password, role: f.get('role') }); handOver(name, password); } catch (x) { say(x.message, true); if (b) b.disabled = false; } } },
+    /* (what a part can do for the new person right after: `box` stands in the form, `after` gets their name) */
+    const more = (await Promise.all(parts.map(p => p.addFields?.()))).filter(Boolean);
+    return [head('Add a person', { up: ['people'] }), el('form', { onsubmit: async e => { e.preventDefault(); const f = new FormData(e.target), b = e.submitter, name = f.get('name').trim(), password = f.get('password'); if (b) b.disabled = true; try { await api('POST', 'users', { name, password, role: f.get('role') }); let problem = ''; for (const m of more) try { await m.after(name); } catch (x) { problem = x.message; } handOver(name, password); if (problem) say(`${name} is added, but in no group yet: ${problem}`, true); } catch (x) { say(x.message, true); if (b) b.disabled = false; } } },
       el('section', { className: 'card' }, field('person', 'Name', { name: 'name', required: true, autocomplete: 'off' }), field('lock', 'First password (10 letters or more)', { name: 'password', type: 'password', required: true, minLength: 10, autocomplete: 'new-password' }), maker(() => main.querySelector('form'))),
-      el('section', { className: 'card' }, el('h2', {}, 'What they do here'), tiles('role', ROLES, { chosen: ['reader'] })), go('check', 'Add')), ...await cards('addCards')];
+      el('section', { className: 'card' }, el('h2', {}, 'What they do here'), tiles('role', ROLES, { chosen: ['reader'] })), ...more.map(m => m.box), go('check', 'Add')), ...await cards('addCards')];
   },
   async person(id) {
     const u = (await api('GET', 'users')).users.find(x => x.id === id); if (!u) throw new Error('This account is not here any more.'); const own = u.name === me.name;
@@ -297,6 +299,7 @@ async function show(quiet = false) {
 }
 async function start() {
   me = await api('GET', 'me'); $('header').hidden = !!me.setUp;
+  $('#find').replaceChildren(ico('search'), el('span', {}, 'Search')); $('#find').hidden = !may('author');
   $('#help').replaceChildren(ico('help'), el('span', {}, 'How it works'));
   document.body.classList.toggle('inside', !me.setUp);
   $('nav').replaceChildren(...[...NAV, ...parts.flatMap(p => p.nav ?? [])].filter(n => may(n[3])).map(([page, icon, text, , foot]) => { const a = link([page], foot ? '' : 'wide', ico(icon), el('span', {}, text)); a.dataset.page = page; return a; }));

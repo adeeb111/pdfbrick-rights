@@ -23,8 +23,8 @@ header { position: sticky; top: 0; z-index: 2; display: flex; align-items: cente
 .brand img { flex: none; }
 .brand strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 nav { display: flex; gap: 2px; flex: 1; }
-nav a, #me, #help { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 12px; border-radius: 10px; color: var(--text-2); text-decoration: none; }
-nav a:hover, #me:hover, #help:hover { background: var(--hover); }
+nav a, #me, #help, #find { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 12px; border-radius: 10px; color: var(--text-2); text-decoration: none; }
+nav a:hover, #me:hover, #help:hover, #find:hover { background: var(--hover); }
 #help, #me { white-space: nowrap; }
 nav a[aria-current] { background: var(--tint); color: var(--text); font-weight: 600; }
 nav a[aria-current] .i { color: var(--blue); }
@@ -32,6 +32,7 @@ nav a[aria-current] .i { color: var(--blue); }
   body.inside { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
   .inside header { top: 0; align-self: start; height: 100vh; flex-direction: column; align-items: stretch; gap: 4px; padding: 16px 12px; border: 0; border-right: 1px solid var(--line); overflow-y: auto; }
   .inside .brand { padding: 4px 12px 16px; }
+  .inside #find { margin: 0 4px 10px; border: 1px solid var(--field); background: var(--surface); }
   .inside nav { flex: 1 0 auto; flex-direction: column; }
   .inside #me span:last-child { overflow: hidden; text-overflow: ellipsis; }
   .inside main { width: 100%; align-content: start; }
@@ -73,6 +74,7 @@ a.line:hover, button.line:hover, label.line:hover { background: var(--hover); }
 .line > .i:first-child { align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 12px; color: var(--blue); background: var(--tint); }
 .faint { opacity: .6; }
 label.line { cursor: pointer; }
+.line > input[type=checkbox]:not([role=switch]) { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0 4px; accent-color: var(--blue); }
 .card > .row + .line { margin-top: -4px; }
 .more { color: var(--blue); }
 .face { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 50%; background: var(--hover); color: var(--text); font-size: 15px; font-weight: 600; }
@@ -256,12 +258,17 @@ dialog .two { width: 100%; margin-top: 8px; }
 .busy::before { content: "Loading"; position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 6px 16px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 14px; }
 
 @media (max-width: 760px) {
-  header { padding: 6px 14px; justify-content: space-between; }
+  header { padding: 6px 14px; gap: 2px; justify-content: space-between; }
+  #find, #help { padding: 6px 10px; }
+  #me { padding: 6px 0 6px 6px; }
   nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); }
   nav a.wide { display: none; }
   nav a { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; min-height: 54px; padding: 4px 0; font-size: 12px; }
-  #help { margin-left: auto; }
-  #help span:last-child:not(.i), #me span:last-child { display: none; }
+  #find { order: 1; margin-left: auto; }
+  #help { order: 2; }
+  #me { order: 3; }
+  #find[hidden] + nav + #help { margin-left: auto; }
+  #find span:last-child:not(.i), #help span:last-child:not(.i), #me span:last-child { display: none; }
   main { padding: 18px 14px 110px; gap: 16px; }
   .card { padding: 16px; }
   .welcome { grid-template-columns: minmax(0, 1fr); padding: 14px 20px 22px; border-radius: 20px; }

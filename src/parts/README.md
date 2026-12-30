@@ -42,6 +42,7 @@ nothing of it outside the database and, once it has begun to write, waits for no
 
 - `pages: { route: async (...rest) => [elements] }`, `under: { route: 'nav page' }`, `nav: [[route, icon, name, role]]` (an entry in the menu on the left; rarely), `doors: [[[route], icon, title, text, role]]` (big tiles on the first screen).
 - `homeCards()`, `docCards(d)`, `personCards(user)`, `groupCards(group)`, `docsCards()`, `peopleCards()`, `shareCards()` (Share a PDF), `backupCards()` (Backup), `addCards()` (Add a person): elements added to those screens.
+- `addFields()`: `{ box, after(name) }`, a card inside the form of Add a person, and what is done once the account is there.
 - `before(about)`: elements shown in the question before a change. `about.what` is `off` (with `user`), `leave` (`group`, `name`), `group` (`group`), `take` (`doc`, `name`, `group`: whether it is one) or `close` (`doc`). To ask it yourself: `sureOf(about, icon, title, text, yes)`.
 - `did: { 'what is in the log': [icon, 'said in plain words'] }`.
 

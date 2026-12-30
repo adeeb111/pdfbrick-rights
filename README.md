@@ -87,6 +87,16 @@ Off at first. An admin switches it on under Documents, **Keep files here**. Whoe
 
 Give access to a group and everyone in it has it, for as long as they are in it. Access given to a person by name comes before their groups, and so does access taken away from them.
 
+## People who come, change and leave
+
+Under People, for whoever manages the server:
+
+- **Someone is leaving.** Choose who takes over. Their documents and collections go to that person, their groups, access and assistants end, and the account is switched off: all of it or nothing. You see what will happen first. Afterwards the page lists the copies that can still be read without internet, and until when.
+- **Compare two people.** Only what differs, and why each has it. Tick what the other one should get too. They get the same as the first person has, never more, and never the right to share or manage.
+- **Profiles.** What a new person starts with, such as Teacher: their groups, and whether they read or share. A new person can also start with the groups of a colleague. A profile never lets anyone manage the server.
+
+**Search**, at the top, finds people, groups, documents and collections by a few letters. Who shares finds only what is theirs.
+
 ## Assistants
 
 An AI assistant or a script can look after access for you. Open **Documents**, then **Assistants**, and choose what it may do:

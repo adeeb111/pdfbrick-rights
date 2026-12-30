@@ -18,6 +18,10 @@ const tables = `
 const COUNTS = "(d.owner = c.owner OR (o.role = 'admin' AND o.active = 1))";
 const LAID = `collections_docs x JOIN collections_sets c ON c.id = x.col JOIN users o ON o.id = c.owner JOIN docs d ON d.id = x.doc`;
 
+/* (what gives a person something on a document, on: the document, then the person three times) */
+const GIVES = ` FROM ${LAID} JOIN collections_grants g ON g.col = c.id WHERE x.doc = ? AND ${COUNTS} AND ((g.kind = 'person' AND g.who = ?)
+      OR (g.kind = 'group' AND g.who IN (SELECT grp FROM members WHERE user = ?) AND NOT EXISTS (SELECT 1 FROM collections_grants y WHERE y.col = c.id AND y.kind = 'person' AND y.who = ?)))`;
+
 function make(core) {
   const { q, now, log, together, person, groupOf, managed, cleanName, folded, checkRights, checkUntil, checkOffline, decide, carry, bad, Refused } = core;
   /** The collection, for its owner or an admin. To anyone else it does not exist. */
@@ -46,6 +50,8 @@ function make(core) {
   const newest = doc => { let d = next(doc), n; while (d && (n = next(d.id))) d = n; return d; };
 
   const can = {
+    /** The names of the collections that give this person something on this document. */
+    through: (doc, user) => q(`SELECT DISTINCT c.name${GIVES} AND g.revoked IS NULL ORDER BY c.fold`).all(doc, user, user, user).map(c => c.name),
     collections(me, { after, find } = {}) {
       const last = after ? q('SELECT fold, id FROM collections_sets WHERE id = ?').get(String(after)) : null, words = folded(String(find ?? '').slice(0, 80));
       if (after && !last) throw bad('There is no such collection to go on from.');
@@ -183,8 +189,7 @@ function make(core) {
     /* (every document of a collection shared with them or a group of theirs, also a closed one: `decide` judges) */
     reach: ({ user }) => q("SELECT DISTINCT x.doc FROM collections_docs x JOIN collections_grants g ON g.col = x.col WHERE g.revoked IS NULL AND ((g.kind = 'person' AND g.who = ?) OR (g.kind = 'group' AND g.who IN (SELECT grp FROM members WHERE user = ?)))").all(user, user).map(r => r.doc),
     forget: ({ user, at }) => { q("UPDATE collections_grants SET revoked = ? WHERE kind = 'person' AND who = ? AND revoked IS NULL").run(at, user); },
-    grants: ({ doc, user }) => q(`SELECT g.rights, g.until, g.offline, g.revoked FROM ${LAID} JOIN collections_grants g ON g.col = c.id WHERE x.doc = ? AND ${COUNTS} AND ((g.kind = 'person' AND g.who = ?)
-      OR (g.kind = 'group' AND g.who IN (SELECT grp FROM members WHERE user = ?) AND NOT EXISTS (SELECT 1 FROM collections_grants y WHERE y.col = c.id AND y.kind = 'person' AND y.who = ?)))`).all(doc, user, user, user),
+    grants: ({ doc, user }) => q(`SELECT g.rights, g.until, g.offline, g.revoked${GIVES}`).all(doc, user, user, user),
     gate({ d, user, at }) {
       const n = newest(d.id); if (!n) return;
       const { no } = decide(n, user, at);

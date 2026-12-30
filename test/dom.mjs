@@ -22,6 +22,7 @@ class Element {
   get all() { return this.children.flatMap(c => [c, ...c.all]); }
   querySelectorAll(s) { const [, tag, checked, value] = /^(\w+)(:checked)?(?:\[value="(.*)"\])?$/.exec(s); return this.all.filter(e => e.tagName === tag.toUpperCase() && (!checked || e.checked) && (value === undefined || e.value === value)); }
   querySelector(s) { return this.querySelectorAll(s)[0] ?? null; }
+  focus() {}
   addEventListener(k, f) { (this.on[k] ??= []).push(f); }
   /* (every question is answered with yes) */
   showModal() { this.returnValue = 'yes'; return this.fire('close'); }

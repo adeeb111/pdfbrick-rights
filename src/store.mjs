@@ -267,6 +267,15 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
   /** Why a document is shut to whoever asks, as refusals: for what is given without knowing the person, like a link to its
    *  locked file. It never gives access; that is `decide` alone. */
   const shut = (d, at) => [d.revoked ? ['revoked', 'Access to this document was taken away.'] : null, ...parts.map(p => p.gate?.({ d, user: '', g: { rights: '', until: null, offline: 0, revoked: null }, at })?.no)].filter(Boolean);
+  /** An account as it is from now on. Inside a transaction; whoever calls has checked what was asked for. */
+  const changed = (me, u, { active, role, step, hash = null }) => {
+    const on = active ?? !!u.active, as = role ?? u.role;
+    if (u.role === 'admin' && u.active && (!on || as !== 'admin') && admins() < 2) throw new Refused(409, 'last-admin', 'This is the last admin. Make someone else an admin first.');
+    q('UPDATE users SET active = ?, role = ?, hash = ? WHERE id = ?').run(on ? 1 : 0, as, hash ?? u.hash, u.id);
+    if (step === false) q('UPDATE users SET code = NULL, paper = NULL WHERE id = ?').run(u.id);
+    if (!on || hash || as !== u.role || step === false) q('DELETE FROM sessions WHERE user = ?').run(u.id);
+    log(me.name, 'account changed', null, `${u.name}: ${[active !== undefined && (on ? 'on' : 'off'), role && `role ${role}`, hash && 'new password', step === false && 'second step taken off'].filter(Boolean).join(', ')}`);
+  };
   const core = { dir, q, now, log, together, rehearse, reach, forget, person, again, groupOf, managed, cleanName, folded, people, setGrant, checkRights, checkUntil, checkOffline, decide, meta, setMeta, seal, unseal, bad, Refused, RIGHTS, allTogether, mustSet, newName, carry, shut };
   parts.push(...PARTS.map(p => ({ name: p.name, ...p.make?.(core) })));
 
@@ -298,17 +307,11 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
       const noPassword = () => { if (u.sso && password !== undefined) throw new Refused(409, 'company-account', 'This person signs in with the company account and has no password here.'); };
       noPassword();
       const hash = password === undefined ? null : await hashPassword(checkPassword(password)); still();
-      together(() => {
-        /* (read again: another change may have been made meanwhile, and must stand) */
-        u = again(u.id); noPassword();
-        const on = active ?? !!u.active, as = role ?? u.role;
-        if (u.role === 'admin' && u.active && (!on || as !== 'admin') && admins() < 2) throw new Refused(409, 'last-admin', 'This is the last admin. Make someone else an admin first.');
-        q('UPDATE users SET active = ?, role = ?, hash = ? WHERE id = ?').run(on ? 1 : 0, as, hash ?? u.hash, u.id);
-        if (step === false) q('UPDATE users SET code = NULL, paper = NULL WHERE id = ?').run(u.id);
-        if (!on || password !== undefined || as !== u.role || step === false) q('DELETE FROM sessions WHERE user = ?').run(u.id);
-        log(me.name, 'account changed', null, `${u.name}: ${[active !== undefined && (on ? 'on' : 'off'), role && `role ${role}`, password !== undefined && 'new password', step === false && 'second step taken off'].filter(Boolean).join(', ')}`);
-      });
+      /* (read again: another change may have been made meanwhile, and must stand) */
+      together(() => { u = again(u.id); noPassword(); changed(me, u, { active, role, step, hash }); });
     },
+    /** Off, without waiting for anything, so it can be one step of several that are saved together (leaving.mjs). */
+    turnOff(me, id) { const u = again(id); if (u?.active) together(() => changed(me, u, { active: false })); },
     /** `tries`: counts wrong codes for one account, from wherever they come. */
     async login(name, password, code, tries = { check() {}, miss() {}, clear() {} }) {
       const u = typeof name === 'string' && name.trim() && name.length <= 80 ? q('SELECT * FROM users WHERE fold = ? ORDER BY name = ? COLLATE BINARY DESC').get(folded(name), name.normalize('NFKC').trim()) : undefined;
