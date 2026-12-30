@@ -13,15 +13,19 @@ export default ({ api, act, head, line, link, day, clock, count, me }) => {
     draw(); return [list.length > 24 ? el('span', { className: 'in' }, ico('search'), el('input', { type: 'search', placeholder: label, 'aria-label': label, oninput: e => draw(e.target.value.trim().toLowerCase()) })) : null, box];
   }
 
+  const took = d => [d.documents && count(d.documents, 'document', 'documents'), d.collections && count(d.collections, 'collection', 'collections')].filter(Boolean).join(' and ');
+  /** The times before: someone who came back and left again. */
+  const earlier = a => (a.earlier.length ? el('section', { className: 'card' }, el('h2', {}, 'Left before'), ...a.earlier.map(d => row('clock', `${day(d.at)}, ${clock(d.at)}`, `${d.heir ? `${d.heir} took over ${took(d)}` : 'Nothing to hand over'}. Done by ${d.by}`))) : null);
+
   const report = a => [
     el('section', { className: 'card sheet' }, el('h2', {}, `${a.name} has left`), a.done ? el('p', { className: 'soft' }, `Done by ${a.done.by}, ${day(a.done.at)}, ${clock(a.done.at)}`) : null,
       row('power', 'The account is off', 'Signed out everywhere, and cannot sign in'),
-      a.done?.heir ? row('send', `${a.done.heir} took over`, [a.done.documents && count(a.done.documents, 'document', 'documents'), a.done.collections && count(a.done.collections, 'collection', 'collections')].filter(Boolean).join(' and ')) : row('doc', 'No document is theirs', ''),
+      a.done?.heir ? row('send', `${a.done.heir} took over`, took(a.done)) : row('doc', 'No document is theirs', ''),
       row('close', 'Can open nothing here', a.done ? `Could open ${count(a.done.opened, 'document', 'documents')} and was in ${count(a.done.groups, 'group', 'groups')}` : ''),
       a.done?.assistants ? row('ai', `${count(a.done.assistants, 'assistant', 'assistants')} switched off`, '') : null,
       a.allCopies ? [el('h2', {}, 'Can still be read without internet'), el('p', { className: 'soft' }, `A copy that was opened before works until its day. It closes sooner if that device goes online in PDFBrick.`),
         ...a.copies.map(c => row('offline', c.title, `${c.label}, until ${day(c.until)}, ${clock(c.until)} at the latest${c.guess ? ', perhaps sooner' : ''}`)), a.allCopies > a.copies.length ? el('p', { className: 'soft' }, `And ${a.allCopies - a.copies.length} more, all before these.`) : null] : row('check', 'No copy is left to read offline', 'None was given out that still works'),
-      el('p', { className: 'soft' }, 'What they printed, copied or photographed before cannot be taken back.')),
+      el('p', { className: 'soft' }, 'What they printed, copied or photographed before cannot be taken back.')), earlier(a),
     el('div', { className: 'two' }, btn('print', 'Print this', () => print()), link(['people'], 'button go', ico('check'), el('span', {}, 'Done')))];
 
   function plan(a, users) {
@@ -29,7 +33,8 @@ export default ({ api, act, head, line, link, day, clock, count, me }) => {
     const form = el('form', { onsubmit: act(async () => {
       if (owns && !to) { say('Choose who takes over what is theirs.', true); return false; }
       const what = { user: a.id, ...(owns && { to }) }, r = await api('POST', 'leaving/look', what);
-      const more = [r.to ? row('send', `${r.to} takes over`, [r.documents && count(r.documents, 'document', 'documents'), r.collections && count(r.collections, 'collection', 'collections')].filter(Boolean).join(' and ')) : null,
+      if (r.already) { say(`Nothing was changed. ${a.name} left already.`); return; }
+      const more = [r.to ? row('send', `${r.to} takes over ${took(r)}`, 'Decides who may open them, and can do everything with them') : null,
         r.renamed.length ? row('copy', `${count(r.renamed.length, 'collection gets', 'collections get')} a new name`, `${r.to} has one with that name already: ${some(r.renamed.slice(0, 3), r.renamed.length)}`) : null,
         r.asleep ? row('warn', `${count(r.asleep, 'document', 'documents')} will not count in ${r.collections === 1 ? 'the collection' : 'these collections'}`, `They belong to others. Choose someone who manages, to keep them shared`) : null,
         row('close', `${a.name} can open nothing here`, `${count(r.opened, 'document', 'documents')} now, and ${count(r.groups, 'group', 'groups')}`), r.assistants ? row('ai', `${count(r.assistants, 'assistant stops', 'assistants stop')}`, 'Their keys no longer work') : null,
@@ -38,7 +43,7 @@ export default ({ api, act, head, line, link, day, clock, count, me }) => {
       await api('POST', 'leaving', what);
     }, `Done. ${a.name} can open nothing here now.`) },
       el('section', { className: 'card' }, el('h2', {}, 'What is theirs'),
-        owns ? row('doc', [a.documents && count(a.documents, 'document', 'documents'), a.collections && count(a.collections, 'collection', 'collections')].filter(Boolean).join(' and '), a.titles.length ? some(a.titles.slice(0, 3), a.documents) : 'They share them with others') : row('check', 'No documents of their own', 'There is nothing to hand over'),
+        owns ? row('doc', took(a), a.titles.length ? some(a.titles.slice(0, 3), a.documents) : 'They share them with others') : row('check', 'No documents of their own', 'There is nothing to hand over'),
         row('read', a.cut ? 'Can open many documents' : `Can open ${count(a.opens, 'document', 'documents')}`, a.groups ? `In ${some(a.inGroups.slice(0, 3), a.groups)}` : 'In no group'),
         a.assistants ? row('ai', count(a.assistants, 'assistant', 'assistants'), 'Works in their name') : null,
         a.allCopies ? row('offline', `${count(a.allCopies, 'copy', 'copies')} to read offline`, `The last one ends ${day(a.until)}`) : null),
@@ -54,7 +59,7 @@ export default ({ api, act, head, line, link, day, clock, count, me }) => {
         if (!id) return [head('Someone is leaving', { up: ['people'], about: 'Everything in one go, and nothing is lost.' }), steps([['send', 'Hand over', 'Their documents go to someone else'], ['close', 'Take away', 'They can open nothing any more'], ['power', 'Switch off', 'They cannot sign in']]),
           el('section', { className: 'card' }, el('h2', {}, 'Who?'), ...(users.some(u => u.name !== me().name) ? list(users.filter(u => u.name !== me().name)) : [empty('people', 'Nobody else is here', '')]))];
         const a = await api('GET', `leaving/${encodeURIComponent(id)}`);
-        return [head(a.left ? `${a.name} is leaving` : a.name, { up: ['person', id], face: face(a.name), about: a.left ? MAY[a.role] : 'This account is off' }), ...(a.own ? [empty('person', 'This is you', 'Another person who manages this server can do it for you.')] : a.left ? plan(a, users) : report(a)).filter(Boolean)];
+        return [head(a.left ? `${a.name} is leaving` : a.name, { up: ['person', id], face: face(a.name), about: a.left ? MAY[a.role] : 'This account is off' }), ...(a.own ? [empty('person', 'This is you', 'Another person who manages this server can do it for you.')] : a.left ? [...plan(a, users), a.done ? earlier({ earlier: [a.done, ...a.earlier] }) : null] : report(a)).filter(Boolean)];
       },
     },
     under: { leaving: 'people' },
