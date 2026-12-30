@@ -140,7 +140,16 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     if (!d || (me.role !== 'admin' && d.owner !== me.id)) throw new Refused(404, 'not-found', 'There is no such document.');
     return d;
   };
-  const together = work => { db.exec('BEGIN IMMEDIATE'); try { const out = work(); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; } };
+  let trying = false;
+  const nested = work => { db.exec('SAVEPOINT inner_step'); try { const out = work(); db.exec('RELEASE inner_step'); return out; } catch (e) { db.exec('ROLLBACK TO inner_step; RELEASE inner_step'); throw e; } };
+  /** Does the work as if for real, gives back what it found out, and undoes every change, also when it fails: for showing
+   *  what would happen. `together` inside it saves nothing. The work must not wait for anything: what came after would be real. */
+  const rehearse = work => {
+    if (trying) throw new Error('One rehearsal at a time.');
+    db.exec('BEGIN IMMEDIATE'); trying = true;
+    try { const out = work(); if (typeof out?.then === 'function') throw new Error('A rehearsal cannot wait.'); return out; } finally { trying = false; db.exec('ROLLBACK'); }
+  };
+  const together = work => { if (trying) return nested(work); db.exec('BEGIN IMMEDIATE'); try { const out = work(); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; } };
   /** Gives a person, or a whole group, access to a document. */
   const setGrant = (doc, p) => {
     if (p?.group !== undefined) {
@@ -171,6 +180,15 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     const ends = on.map(g => g.until).filter(u => u !== null);
     return { rights: RIGHTS.filter(r => on.some(g => g.rights.split(' ').includes(r))).join(' '), until: ends.length ? Math.min(...ends) : null, offline: Math.min(...on.map(g => g.offline)), revoked: null };
   };
+
+  /** The documents a person may have something on, so not every one has to be put to `decide`: a wide net, never the answer.
+   *  `null`: it could be any, because a part gives access and does not say where. */
+  const reach = user => {
+    const more = parts.filter(p => p.grants).map(p => p.reach?.({ user }) ?? null); if (more.includes(null)) return null;
+    return [...new Set([...q('SELECT doc FROM grants WHERE user = ? UNION SELECT g.doc FROM group_grants g JOIN members m ON m.grp = g.grp WHERE m.user = ?').all(user, user).map(r => r.doc), ...more.flat()])];
+  };
+  /** Everything the parts themselves gave this person by name is taken away. */
+  const forget = (me, user) => { for (const p of parts) p.forget?.({ me, user, at: now() }); };
 
   /** The device a document is opened on, kept so a lost one can be shut out. */
   const seen = (me, device) => {
@@ -213,7 +231,10 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     /* (what counts openings does so here, once everything else has said yes; it may still refuse) */
     if (opening) { r = together(() => { for (const p of parts) { const x = p.opening?.({ d, me, g: r.g, at, device: on }); if (x?.no) return x; } return decide(d, me.id, at); }); if (r.no) no(...r.no); }
     const g = r.g, last = at + g.offline * 3_600_000;
-    return { d, on, licence: { v: 1, doc: d.id, title: d.title, user: me.id, name: me.name, device: on.id, rights: g.rights ? g.rights.split(' ') : [], issued: at, until: g.until, offlineUntil: g.offline ? Math.min(last, g.until ?? last) : null, recheck: RECHECK, watermark: !!d.watermark } };
+    const made = { d, on, licence: { v: 1, doc: d.id, title: d.title, user: me.id, name: me.name, device: on.id, rights: g.rights ? g.rights.split(' ') : [], issued: at, until: g.until, offlineUntil: g.offline ? Math.min(last, g.until ?? last) : null, recheck: RECHECK, watermark: !!d.watermark } };
+    /* (after an opening and after every renewal: only here is it known until when it can be read offline) */
+    for (const p of parts) p.given?.({ d, me, device: on, licence: made.licence, at });
+    return made;
   };
 
   /** Whether this account has to set up its second step before it can do anything else. */
@@ -238,7 +259,7 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
   };
 
   /* ---- the parts, each with what it needs of the core and nothing it could go around */
-  const core = { q, now, log, together, person, again, groupOf, managed, cleanName, folded, people, setGrant, checkRights, checkUntil, checkOffline, decide, meta, setMeta, seal, unseal, bad, Refused, RIGHTS };
+  const core = { dir, q, now, log, together, rehearse, reach, forget, person, again, groupOf, managed, cleanName, folded, people, setGrant, checkRights, checkUntil, checkOffline, decide, meta, setMeta, seal, unseal, bad, Refused, RIGHTS };
   parts.push(...PARTS.map(p => ({ name: p.name, ...p.make?.(core) })));
 
   return {
