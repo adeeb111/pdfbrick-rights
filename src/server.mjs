@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { Refused } from './store.mjs';
 
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', wasm: 'application/wasm' };
-const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ['/sso', 'sso.html'], ...['sso.js', 'admin.js', 'said.js', 'code.js', 'qr.js', 'ui.js', 'logo.svg', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm'].map(f => [`/${f}`, f])]
+const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ['/sso', 'sso.html'], ...['sso.js', 'admin.js', 'said.js', 'code.js', 'qr.js', 'ui.js', 'how.js', 'logo.svg', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm'].map(f => [`/${f}`, f])]
   .map(([path, file]) => [path, { type: TYPES[file.split('.').pop()], body: readFileSync(new URL(`../page/${file}`, import.meta.url)),
     /* (the reader needs WebAssembly, and its engine is large and changes only with the server's version) */
     ...(path === '/view' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } : {}),
@@ -141,6 +141,8 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
           const s = await company.start({ to: query.get('to'), app: query.get('app') ?? undefined, join: query.get('join') ?? undefined }, fromWhere(req)); return go(s.location, s.cookie);
         } catch (e) { if (!(e instanceof Refused)) throw e; return go(`${e.to ?? (query.get('to') === 'view' ? '/view' : '/')}?said=${encodeURIComponent(e.code)}`); }
       }
+      /* (where a password manager looks for the place to change a password) */
+      if (path === '/.well-known/change-password' && req.method === 'GET') { res.writeHead(302, { ...HEADERS, Location: '/#mypassword' }); return res.end(); }
       const page = req.method === 'GET' || req.method === 'HEAD' ? PAGE[path] : undefined;
       if (!page) throw new Refused(404, 'not-found', 'There is nothing here.');
       const { type, body, ...more } = page;

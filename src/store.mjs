@@ -51,7 +51,10 @@ const folded = name => name.normalize('NFKC').trim().toLowerCase();
 const RESERVED = /^(this computer$|group\s)/;
 
 /** `make`: only starting the server and adding its first admin may begin a new one. Any other command in the wrong folder must say so. */
-export function openStore(dir, now = () => Date.now(), { make = true, second = 'optional' } = {}) {
+/** Stands in a data folder while a backup is being put there (backup.mjs). */
+export const RESTORING = 'restoring';
+export function openStore(dir, now = () => Date.now(), { make = true, second = 'optional', restoring = false } = {}) {
+  if (!restoring && existsSync(join(dir, RESTORING))) throw new Error(`A restore into ${resolve(dir)} did not finish. Run the same restore command again: it starts from the beginning.`);
   if (!make && !existsSync(join(dir, 'rights.db'))) throw new Error(`There is no server in ${resolve(dir)}. Set RIGHTS_DATA to its data folder.`);
   mkdirSync(dir, { recursive: true });
   /* (asked before anything is written, new keys included) */
@@ -472,10 +475,14 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
       if (!u?.active || u.role === 'reader') throw new Refused(404, 'no-person', 'Choose an author or admin whose account is on.');
       together(() => { q('UPDATE docs SET owner = ? WHERE id = ?').run(u.id, d.id); log(me.name, 'handed over', d.id, u.name); });
     },
-    status: () => ({ documents: q('SELECT count(*) AS n FROM docs').get().n, accounts: q('SELECT count(*) AS n FROM users WHERE active = 1').get().n, lastBackup: Number(meta('backup')) || null, backupProblem: meta('backup-problem') || null, keysMade: Number(meta('keys-made')) || null }),
+    status: () => ({ documents: q('SELECT count(*) AS n FROM docs').get().n, accounts: q('SELECT count(*) AS n FROM users WHERE active = 1').get().n, lastBackup: Number(meta('backup')) || null, backupProblem: meta('backup-problem') || null, backupOldKeys: Number(meta('backup')) > 0 && Number(meta('keys-made')) >= Number(meta('backup')) }),
 
     /* ---- recovery: from the server's own command line only (rights.mjs), never over the network */
-    snapshot(to) { const k = current(); q('VACUUM INTO ?').run(to); if (meta('keys') !== k.id) throw new Error('The master key was changed meanwhile. Make the backup again.'); return k; },
+    /** A copy of the database, the keys it was written with, and what is in it: counted in the copy, since people go on working. */
+    snapshot(to) {
+      const at = now(), keys = current(); q('VACUUM INTO ?').run(to); if (meta('keys') !== keys.id) throw new Error('The master key was changed meanwhile. Make the backup again.');
+      const copy = new DatabaseSync(to, { readOnly: true }); try { return { keys, at, documents: copy.prepare('SELECT count(*) AS n FROM docs').get().n }; } finally { copy.close(); }
+    },
     count: () => q('SELECT count(*) AS n FROM docs').get().n,
     healthy: () => q('PRAGMA integrity_check').get().integrity_check === 'ok',
     /** Whether it can read and write: a full or read-only disk shows here before someone's document is refused. */
@@ -483,7 +490,7 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     lastBackup: () => Number(meta('backup')) || 0,
     /** Why the last automatic backup failed, shown to admins until one works. */
     backupProblem(why) { if (why && why !== meta('backup-problem')) log('this computer', 'backup failed', null, why); setMeta('backup-problem', why ?? ''); },
-    backedUp() { setMeta('backup', now()); log('this computer', 'backup made'); },
+    backedUp(at = now()) { setMeta('backup', at); log('this computer', 'backup made'); },
     endSessions() { q('DELETE FROM sessions').run(); log('this computer', 'restored from a backup'); },
     /** Reads every document key once; how many there are. */
     checkKeys() { const all = q('SELECT id, key FROM docs').all(); for (const d of all) if (unseal(d.id, d.key).length !== 32) throw new Error('A document key is damaged.'); for (const u of q('SELECT * FROM users WHERE code IS NOT NULL').all()) secretOf(u); return all.length; },

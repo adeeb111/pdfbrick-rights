@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { DOCS_AT_ONCE, openStore } from '../src/store.mjs';
 import { rightsServer } from '../src/server.mjs';
-import { checkBackup } from '../src/backup.mjs';
+import { backup, checkBackup, restore } from '../src/backup.mjs';
 import { autoBackup, backupDaily, backupSettings, renewedCertificate } from '../src/upkeep.mjs';
 
 const DAY = 86_400_000, PASS = 'test-only-password', PHRASE = 'a long test passphrase', KEY = randomBytes(32).toString('base64');
@@ -33,6 +33,27 @@ test('automatic backups are checked, the oldest go and nothing else, and a failu
   assert.equal(checkBackup(join(to, files[2]), PHRASE).documents, 1); assert.equal(s.status().backupProblem, null); assert.equal(s.status().lastBackup, clock);
   writeFileSync(passFile, 'short'); clock += DAY; assert.throws(() => autoBackup(join(d, 'data'), set, now), /12/); assert.equal(readdirSync(to).length, 3);
   s.close();
+}));
+test('a restore stopped at any step starts no server, and restoring again brings everything back', { timeout: 400_000 }, () => folder(async d => {
+  const s = withStore(d), root = await admin(s); for (const title of ['One', 'Two']) s.addDoc(root, { title, key: KEY }); s.close(); const file = join(d, 'b.bak'); backup(join(d, 'data'), file, PHRASE);
+  /* the computer goes off just before the Nth time something is written to the disk */
+  writeFileSync(join(d, 'cut.mjs'), `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; let left = Number(process.argv[2]);
+    for (const f of ['mkdirSync', 'openSync', 'writeFileSync', 'renameSync', 'rmSync']) { const was = fs[f]; fs[f] = (...a) => { if (!--left) process.exit(9); return was(...a); }; } syncBuiltinESMExports();
+    const { restore } = await import(${JSON.stringify(new URL('../src/backup.mjs', import.meta.url).href)}); restore(process.argv[3], process.argv[4], ${JSON.stringify(PHRASE)});`);
+  const cut = n => new Promise(done => spawn(process.execPath, [join(d, 'cut.mjs'), String(n), file, join(d, `r${n}`)], { stdio: 'ignore' }).on('exit', done));
+  const ends = []; for (let n = 1; !ends.includes(0); n += 4) ends.push(...await Promise.all([n, n + 1, n + 2, n + 3].map(cut)));
+  assert.ok(ends.filter(c => c === 9).length >= 6, ends.join()); assert.ok(ends.every(c => c === 9 || c === 0), ends.join());
+  for (const [i, end] of ends.entries()) {
+    const to = join(d, `r${i + 1}`); if (end === 9) { if (existsSync(join(to, 'keys.json')) || existsSync(join(to, 'rights.db'))) assert.throws(() => openStore(to), /did not finish/); assert.throws(() => restore(file, to, 'a wrong test passphrase'), /wrong/); assert.equal(restore(file, to, PHRASE).documents, 2); }
+    const r = openStore(to); assert.deepEqual([r.count(), r.checkKeys(), r.users().length], [2, 2, 1]); r.close(); assert.ok(!existsSync(join(to, 'restoring'))); assert.throws(() => restore(file, to, PHRASE), /already a server/);
+  }
+}));
+test('a backup counts what is in it, and one from before a new master key is told apart', () => folder(async d => {
+  let clock = Date.UTC(2030, 0, 1); const now = () => clock, s = withStore(d, now), root = await admin(s); s.addDoc(root, { title: 'One', key: KEY });
+  const shot = s.snapshot(join(d, 'copy')); s.addDoc(root, { title: 'Two', key: KEY }); assert.equal(shot.documents, 1); assert.equal(s.count(), 2);
+  assert.equal(s.status().backupOldKeys, false); backup(join(d, 'data'), join(d, '1.bak'), PHRASE, now); assert.equal(s.status().backupOldKeys, false);
+  clock += 1000; s.newMasterKey(); assert.equal(s.status().backupOldKeys, true); let runs = 0; const daily = backupDaily(s, { now, run: async () => { runs++; return ''; } }); await daily.look(); daily.stop(); assert.equal(runs, 1);
+  clock += 1000; assert.equal(backup(join(d, 'data'), join(d, '2.bak'), PHRASE, now).documents, 2); assert.equal(s.status().backupOldKeys, false); s.close();
 }));
 test('settings that would lose the backups with the server, or give them away, are refused', () => folder(d => {
   const data = join(d, 'data'), out = join(d, 'out'), pass = join(d, 'pass'); for (const x of [data, out]) mkdirSync(x); for (const f of [pass, join(out, 'pass')]) writeFileSync(f, PHRASE);

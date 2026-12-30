@@ -20,6 +20,12 @@ test('every file a page asks for is given out, and nothing comes from elsewhere'
     }
   } finally { server.closeAllConnections(); server.close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); }
 });
+test('a password manager finds where to change the password, and the made ones are strong', async () => {
+  const src = page('how.js'), code = src.slice(src.indexOf('export function strong'), src.indexOf('export const copied')).replace('export ', ''), strong = new Function(`${code}; return strong`)(), seen = new Set(Array.from({ length: 200 }, strong));
+  assert.equal(seen.size, 200); for (const p of seen) assert.match(p, /^([a-hjkmnp-z2-9]{5}-){3}[a-hjkmnp-z2-9]{5}$/);
+  const dir = mkdtempSync(join(tmpdir(), 'rights-p-')), store = openStore(dir), server = rightsServer(store, {}); await new Promise(r => server.listen(0, '127.0.0.1', r));
+  try { const r = await fetch(`http://127.0.0.1:${server.address().port}/.well-known/change-password`, { redirect: 'manual' }); assert.equal(r.status, 302); assert.equal(r.headers.get('location'), '/#mypassword'); } finally { server.closeAllConnections(); server.close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); }
+});
 test('every picture that is named is drawn', () => {
   const ui = page('ui.js'), D = new Set([...ui.slice(ui.indexOf('const D'), ui.indexOf('export function ico')).matchAll(/(\w+): '</g)].map(m => m[1])); assert.ok(D.size > 40);
   for (const f of all) for (const [, n] of page(f).matchAll(/(?<![.\w])(?:ico|btn|go|line|toggle|empty|sure|tag|field|act2?)\('(\w+)'/g)) assert.ok(D.has(n), `${f}: ${n}`);

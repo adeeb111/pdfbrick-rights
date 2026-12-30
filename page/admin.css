@@ -23,8 +23,10 @@ header { position: sticky; top: 0; z-index: 2; display: flex; align-items: cente
 .brand img { flex: none; }
 .brand strong { font-weight: 600; }
 nav { display: flex; gap: 2px; flex: 1; }
-nav a, #me { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 12px; border-radius: 8px; color: var(--text-2); text-decoration: none; }
-nav a:hover, #me:hover { background: var(--hover); }
+nav a, #me, #help { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 12px; border-radius: 8px; color: var(--text-2); text-decoration: none; }
+nav a:hover, #me:hover, #help:hover { background: var(--hover); }
+#help, #me { white-space: nowrap; }
+@media (max-width: 1100px) { #help > span:not(.i) { display: none; } }
 nav a[aria-current] { background: var(--hover); color: var(--text); font-weight: 600; }
 main { max-width: 860px; margin: 0 auto; padding: 24px 20px 96px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 main form:not(.card):not(.row) { display: grid; gap: 16px; }
@@ -108,6 +110,33 @@ progress::-webkit-progress-bar { background: var(--hover); }
 progress::-webkit-progress-value { background: var(--good); }
 progress::-moz-progress-bar { background: var(--good); }
 
+/* the drawings of How it works */
+.art { display: block; }
+.art svg { display: block; width: 100%; height: auto; fill: none; stroke: var(--text); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.art .s { fill: var(--surface); }
+.art .t { fill: var(--line-strong); }
+.art .k { fill: var(--text); }
+.art .o { stroke: var(--surface); }
+.art .b { stroke: var(--blue); stroke-width: 3; }
+.art .r { stroke: var(--bad); stroke-width: 3; }
+.art .d { stroke: var(--soft); stroke-dasharray: 2 6; }
+.part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+.part > h2 { font-size: 20px; }
+.part > .soft { margin-top: -8px; }
+.scenes { list-style: none; counter-reset: s; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+@media (min-width: 640px) { .scenes.four { grid-template-columns: 1fr 1fr; } .four .art svg { max-width: 300px; margin: 0 auto; } }
+.scene { counter-increment: s; position: relative; display: grid; align-content: start; gap: 4px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 17px; }
+.scene .art { padding: 14px; margin-bottom: 10px; border-radius: 8px; background: var(--hover); }
+.counted .scene::before { content: counter(s); position: absolute; top: 24px; left: 24px; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 14px; font-weight: 600; line-height: 28px; text-align: center; }
+.line-more + .line-more { border-top: 1px solid var(--line); }
+.line-more > summary { color: inherit; list-style: none; }
+.line-more > summary::-webkit-details-marker { display: none; }
+.line-more[open] > summary > .i:last-child { transform: rotate(45deg); }
+.line-more > p { padding: 0 8px 14px 44px; color: var(--text-2); }
+.new { width: 100%; max-width: 440px; justify-self: center; grid-template-columns: 120px 1fr auto; align-items: center; gap: 16px; padding: 14px 18px; color: inherit; text-decoration: none; }
+.new:hover { background: var(--hover); }
+.safe { display: flex; align-items: center; gap: 8px; font-size: 14px; text-align: left; }
+
 /* fields */
 .field { display: grid; gap: 6px; text-align: left; }
 .in { position: relative; display: flex; align-items: center; }
@@ -141,7 +170,8 @@ dialog .two { width: 100%; margin-top: 8px; }
   header { padding: 6px 14px; justify-content: space-between; }
   nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); }
   nav a { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; min-height: 54px; padding: 4px 0; font-size: 12px; }
-  #me span:last-child { display: none; }
+  #help { margin-left: auto; }
+  #help span:last-child:not(.i), #me span:last-child { display: none; }
   main { padding: 18px 14px 110px; }
   #said { bottom: 78px; width: calc(100vw - 24px); }
   .steps { gap: 6px; }
@@ -158,3 +188,5 @@ dialog .two { width: 100%; margin-top: 8px; }
   h1 { font-size: 22px; }
 }
 @media print { header, button, #said, .head .button, .go { display: none !important; } }
+/* (four doors stand two by two, never three and one left over) */
+@media (min-width: 640px) and (max-width: 1240px) { .doors:has(> :nth-child(4)) { grid-template-columns: 1fr 1fr; } }

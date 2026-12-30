@@ -2,6 +2,7 @@
    what people expect. */
 import { saidInAddress } from '/said.js';
 import { signInForm } from '/code.js';
+import { copied, how, maker, onlyHere } from '/how.js';
 import { qrPicture } from '/qr.js';
 import { $, btn, el, empty, face, faces, field, go, howToRead, ico, say, steps, sure, tag, tiles } from '/ui.js';
 
@@ -12,6 +13,8 @@ const WAYS = [['read', 'read', 'Only read', 'Nothing else'], ['print', 'print', 
 const GIVES = { read: [], print: ['print'], form: ['fill', 'print'], all: ALL };
 const ROLES = [['reader', 'read', 'Reads', 'Opens what others share'], ['author', 'send', 'Shares', 'Protects documents too'], ['admin', 'settings', 'Manages', 'People, groups, everything']], ROLE = Object.fromEntries(ROLES.map(r => [r[0], r]));
 const OFFLINE = [[0, 'No'], [1, '1 hour'], [24, '1 day'], [168, '7 days'], [720, '30 days']];
+/* (to read before signing in, too) */
+const openHow = () => location.hash === '#how';
 const NAV = [['home', 'home', 'Home'], ['docs', 'doc', 'Documents', 'author'], ['people', 'people', 'People', 'admin'], ['groups', 'group', 'Groups', 'admin'], ['history', 'clock', 'History', 'admin']];
 const UNDER = { doc: 'docs', give: 'docs', past: 'docs', share: 'docs', person: 'people', add: 'people', password: 'people', devices: 'people', group: 'groups' };
 
@@ -30,6 +33,7 @@ async function api(method, path, body) {
   if (!r.ok) { if (r.status === 401 && token && !path.startsWith('sso/')) signedOut(); throw Object.assign(new Error(v.message ?? 'The server had a problem.'), { code: v.code }); }
   return v;
 }
+const outside = () => { if (!openHow()) return signIn(); say(''); main.replaceChildren(head('How it works', { up: ['home'] }), ...how()); scrollTo(0, 0); };
 const signedOut = () => { token = me = null; turn++; sessionStorage.removeItem('rights'); $('header').hidden = true; signIn(); };
 const signIn = () => signInForm({ title: 'PDFBrick Rights', about: 'Your documents, only for the people you choose.', send: v => api('POST', 'login', v), say, company, to: '/sso/start', done: async v => { token = v.token; sessionStorage.setItem('rights', token); await start(); } });
 
@@ -60,6 +64,8 @@ const oneDoc = async id => { const { docs } = await api('GET', `docs?${new URLSe
 const now = p => !p.revoked && p.active !== false && !(p.until && p.until <= Date.now());
 const state = p => p.revoked ? ['close', 'Taken away', 'off'] : p.active === false ? ['power', 'Account is off', 'off'] : p.until && p.until <= Date.now() ? ['clock', `Ended ${day(p.until)}`, 'off'] : p.until ? ['calendar', `Until ${day(p.until)}`, ''] : null;
 const docRow = d => link(['doc', d.id], 'line', ico(d.revoked ? 'lock' : 'doc'), el('span', { className: 'grow' }, el('b', {}, d.title), el('small', {}, d.revoked ? 'Closed to everyone' : `${d.owner}, ${day(d.created)}`)), faces(d.people.filter(now)), ico('forward'));
+/* (the most common surprise of a first try) */
+const hereOnly = () => el('section', { className: 'card' }, line('computer', 'For now, this works on this computer only', 'Files you protect now will never open on another one. See how to run it for others', ['how']));
 const howTo = () => steps([['doc', 'Open the PDF', 'In PDFBrick on a computer'], ['people', 'Protect, For people', 'Choose who may open it'], ['send', 'Send the file', 'By mail, chat or a USB stick']]);
 
 const PAGES = {
@@ -68,19 +74,20 @@ const PAGES = {
     const s = me.role === 'admin' ? await api('GET', 'status') : null;
     const docs = may('author') ? (await api('GET', 'docs')).docs : [];
     /* (a new server: what is still to do, until it is done) */
-    const todo = s ? [[s.accounts > 1, 'people', 'Add your people', 'Everyone who will read or share', ['add']], [s.documents > 0, 'doc', 'Protect a first PDF', 'It takes a minute in PDFBrick', ['share']], [!!s.lastBackup, 'save', 'Make a backup', 'Without one, a broken server loses everything', ['backup']]] : [], did = todo.filter(x => x[0]).length;
+    const todo = s ? [[s.accounts > 1, 'people', 'Add your people', 'Everyone who will read or share', ['add']], [s.documents > 0, 'doc', 'Protect a first PDF', 'It takes a minute in PDFBrick', ['share']], [!!s.lastBackup && !s.backupOldKeys, 'save', 'Make a backup', 'Without one, a broken server loses everything', ['backup']]] : [], did = todo.filter(x => x[0]).length;
     return [head(`Hello, ${me.name}`),
       s && did < todo.length ? el('section', { className: 'card' }, el('div', { className: 'row' }, el('h2', { className: 'grow' }, 'Getting started'), el('span', { className: 'soft' }, `${did} of ${todo.length}`)), el('progress', { max: todo.length, value: did, 'aria-label': `${did} of ${todo.length} done` }),
         ...todo.map(([ok, icon, title, text, target]) => ok ? el('div', { className: 'line done' }, ico('check'), el('span', { className: 'grow' }, el('b', {}, title))) : line(icon, title, text, target))) : null,
-      s?.backupProblem ? el('section', { className: 'card warned' }, line('warn', 'The last backup failed', s.backupProblem, ['backup'])) : s?.lastBackup && Date.now() - s.lastBackup > 7 * 86_400_000 ? el('section', { className: 'card warned' }, line('warn', 'The last backup is old', `It was made on ${day(s.lastBackup)}`, ['backup'])) : null,
-      el('div', { className: 'doors' }, big('/view', 'read', 'Read a document', 'Open a file you were sent'), may('author') ? big(['share'], 'send', 'Share a PDF', 'Choose who may open it') : null, may('admin') ? big(['add'], 'plus', 'Add a person', 'So they can read or share') : null),
+      s?.backupProblem ? el('section', { className: 'card warned' }, line('warn', 'The last backup failed', s.backupProblem, ['backup'])) : s?.backupOldKeys ? el('section', { className: 'card warned' }, line('warn', 'Backup has the old key', 'The main key was changed after it. Make a new one.', ['backup'])) : s?.lastBackup && Date.now() - s.lastBackup > 7 * 86_400_000 ? el('section', { className: 'card warned' }, line('warn', 'The last backup is old', `It was made on ${day(s.lastBackup)}`, ['backup'])) : null,
+      el('div', { className: 'doors' }, big('/view', 'read', 'Read a document', 'Open a file you were sent'), may('author') ? big(['share'], 'send', 'Share a PDF', 'Choose who may open it') : null, may('admin') ? big(['add'], 'plus', 'Add a person', 'So they can read or share') : null, big(['how'], 'help', 'How it works', 'In pictures')),
       may('author') ? null : howToRead(),
       docs.length ? el('section', { className: 'card' }, el('div', { className: 'row' }, el('h2', { className: 'grow' }, 'Newest documents'), link(['docs'], 'more', 'All')), ...docs.slice(0, 4).map(docRow)) : null];
   },
+  async how() { return [head('How it works'), ...how()]; },
   async share() {
     const site = location.origin;
     return [head('Share a PDF', { up: ['docs'] }), howTo(),
-      el('section', { className: 'card' }, el('h2', {}, 'PDFBrick asks for this address'), el('div', { className: 'row' }, el('input', { value: site, readOnly: true, 'aria-label': 'Address of this server', className: 'grow', onfocus: e => e.target.select() }), btn('copy', 'Copy', async () => { try { await navigator.clipboard.writeText(site); say('Copied.'); } catch { say('Select the address and copy it.', true); } })), el('p', { className: 'soft' }, 'The file stays with you. This server keeps only its key.'))];
+      el('section', { className: 'card' }, el('h2', {}, 'PDFBrick asks for this address'), el('div', { className: 'row' }, el('input', { value: site, readOnly: true, 'aria-label': 'Address of this server', className: 'grow', onfocus: e => e.target.select() }), btn('copy', 'Copy', () => copied(site))), el('p', { className: 'soft' }, 'The file stays with you. This server keeps only its key.')), onlyHere() ? hereOnly() : null];
   },
   async docs() {
     const { docs, more } = await someDocs(), action = link(['share'], 'button go', ico('plus'), el('span', {}, 'Share a PDF'));
@@ -143,17 +150,18 @@ const PAGES = {
     const { users } = await api('GET', 'users'), box = el('section', { className: 'card' }), draw = (w = '') => box.replaceChildren(...users.filter(u => u.name.toLowerCase().includes(w)).map(u => link(['person', u.id], `line${u.active ? '' : ' faint'}`, face(u.name), el('span', { className: 'grow' }, el('b', {}, u.name, u.name === me.name ? ' (you)' : ''), el('small', {}, u.active ? ROLE[u.role][2] : 'Account is off')), u.second ? tag('phone', 'Phone code') : u.company ? tag('company', 'Company') : null, ico('forward'))));
     draw(); const s = await api('GET', 'status');
     return [head('People', { action: link(['add'], 'button go', ico('plus'), el('span', {}, 'Add a person')) }), users.length > 8 ? el('span', { className: 'in' }, ico('search'), el('input', { type: 'search', placeholder: 'Find a name', 'aria-label': 'Find a name', oninput: e => draw(e.target.value.trim().toLowerCase()) })) : null, box,
-      el('section', { className: `card${s.backupProblem || !s.lastBackup ? ' warned' : ''}` }, line(s.backupProblem || !s.lastBackup ? 'warn' : 'save', 'Backup', s.backupProblem ? 'The last one failed' : s.lastBackup ? `Last one ${day(s.lastBackup)}` : 'None yet', ['backup']))];
+      el('section', { className: `card${s.backupProblem || s.backupOldKeys || !s.lastBackup ? ' warned' : ''}` }, line(s.backupProblem || s.backupOldKeys || !s.lastBackup ? 'warn' : 'save', 'Backup', s.backupProblem ? 'The last one failed' : s.backupOldKeys ? 'Made before the main key was changed' : s.lastBackup ? `Last one ${day(s.lastBackup)}` : 'None yet', ['backup']))];
   },
   async backup() {
     const s = await api('GET', 'status');
-    return [head('Backup', { up: ['people'], about: s.lastBackup ? `Last one ${day(s.lastBackup)}` : 'None yet' }), s.backupProblem ? el('section', { className: 'card warned' }, el('div', { className: 'line' }, ico('warn'), el('span', {}, el('b', {}, 'The last one failed'), el('small', {}, s.backupProblem)))) : null,
+    return [head('Backup', { up: ['people'], about: s.lastBackup ? `Last one ${day(s.lastBackup)}` : 'None yet' }), s.backupProblem ? el('section', { className: 'card warned' }, el('div', { className: 'line' }, ico('warn'), el('span', {}, el('b', {}, 'The last one failed'), el('small', {}, s.backupProblem)))) : s.backupOldKeys ? el('section', { className: 'card warned' }, el('div', { className: 'line' }, ico('warn'), el('span', {}, el('b', {}, 'Backup has the old key'), el('small', {}, 'The main key was changed after it. Make a new one.')))) : null,
       steps([['computer', 'Go to the server', 'The computer it runs on'], ['save', 'Make the file', 'With the line below'], ['shield', 'Keep it elsewhere', 'Its passphrase apart from it']]),
-      el('section', { className: 'card' }, el('pre', { className: 'paper' }, 'node rights.mjs backup FILE'), el('p', { className: 'soft' }, 'If this server breaks without a backup, no document can ever be opened again.'))];
+      el('section', { className: 'card' }, el('pre', { className: 'paper' }, 'node rights.mjs backup FILE'), el('p', { className: 'soft' }, 'If this server breaks without a backup, no document can ever be opened again.')),
+      el('section', { className: 'card' }, line('help', 'What is in it, and why?', 'Where everything is kept, in pictures', ['how']))];
   },
   async add() {
-    return [head('Add a person', { up: ['people'] }), el('form', { onsubmit: act(async f => { await api('POST', 'users', { name: f.get('name'), password: f.get('password'), role: f.get('role') }); }, 'Added. Tell them their name, password and this address.', ['people']) },
-      el('section', { className: 'card' }, field('person', 'Name', { name: 'name', required: true, autocomplete: 'off' }), field('lock', 'First password (10 letters or more)', { name: 'password', type: 'password', required: true, minLength: 10, autocomplete: 'new-password' })),
+    return [head('Add a person', { up: ['people'] }), el('form', { onsubmit: async e => { e.preventDefault(); const f = new FormData(e.target), b = e.submitter, name = f.get('name').trim(), password = f.get('password'); if (b) b.disabled = true; try { await api('POST', 'users', { name, password, role: f.get('role') }); handOver(name, password); } catch (x) { say(x.message, true); if (b) b.disabled = false; } } },
+      el('section', { className: 'card' }, field('person', 'Name', { name: 'name', required: true, autocomplete: 'off' }), field('lock', 'First password (10 letters or more)', { name: 'password', type: 'password', required: true, minLength: 10, autocomplete: 'new-password' }), maker(() => main.querySelector('form'))),
       el('section', { className: 'card' }, el('h2', {}, 'What they do here'), tiles('role', ROLES, { chosen: ['reader'] })), go('check', 'Add'))];
   },
   async person(id) {
@@ -168,7 +176,7 @@ const PAGES = {
   },
   async password(id) {
     const u = (await api('GET', 'users')).users.find(x => x.id === id); if (!u) throw new Error('This account is not here any more.');
-    return [head('New password', { up: ['person', id], about: `For ${u.name}` }), el('form', { className: 'card narrow', onsubmit: act(f => api('PATCH', `users/${id}`, { password: f.get('password') }), `Saved. ${u.name} is signed out and needs it now.`, ['person', id]) }, field('lock', 'Password (10 letters or more)', { name: 'password', type: 'password', required: true, minLength: 10, autocomplete: 'new-password' }), go('check', 'Save'))];
+    return [head('New password', { up: ['person', id], about: `For ${u.name}` }), el('form', { className: 'card narrow', onsubmit: async e => { e.preventDefault(); const password = new FormData(e.target).get('password'), b = e.submitter; if (b) b.disabled = true; try { await api('PATCH', `users/${id}`, { password }); handOver(u.name, password); } catch (x) { say(x.message, true); if (b) b.disabled = false; } } }, field('lock', 'Password (10 letters or more)', { name: 'password', type: 'password', required: true, minLength: 10, autocomplete: 'new-password' }), maker(() => main.querySelector('form')), go('check', 'Save'))];
   },
   async devices(id) {
     const l = (await api('GET', id ? `users/${id}/devices` : 'devices')).devices;
@@ -199,7 +207,7 @@ const PAGES = {
       el('section', { className: 'card' }, s?.on ? line('phone', 'Phone code is on', `${s.left} of 10 paper codes left`, ['phone']) : null, me.company ? el('div', { className: 'line' }, ico('company'), el('b', {}, 'You sign in with your company account')) : line('key', 'Change password', '', ['mypassword']), line('computer', 'My devices', 'Shut out one that was lost', ['devices']), line('out', 'Sign out', '', async () => { await api('POST', 'logout').catch(() => {}); signedOut(); say(''); }))];
   },
   async mypassword() {
-    return [head('Change password', { up: ['account'] }), el('form', { className: 'card narrow', onsubmit: act(async f => { await api('POST', 'password', { old: f.get('old'), password: f.get('password') }); signedOut(); }, 'Changed. Sign in with the new one.') }, field('lock', 'Password now', { name: 'old', type: 'password', required: true, autocomplete: 'current-password' }), field('key', 'New one (10 letters or more)', { name: 'password', type: 'password', required: true, minLength: 10, autocomplete: 'new-password' }), go('check', 'Change'))];
+    return [head('Change password', { up: ['account'] }), el('form', { className: 'card narrow', onsubmit: act(async f => { await api('POST', 'password', { old: f.get('old'), password: f.get('password') }); signedOut(); }, 'Changed. Sign in with the new one.') }, el('input', { name: 'username', value: me.name, autocomplete: 'username', readOnly: true, className: 'unseen', tabIndex: -1, 'aria-hidden': 'true' }), field('lock', 'Password now', { name: 'old', type: 'password', required: true, autocomplete: 'current-password' }), field('key', 'New one (10 letters or more)', { name: 'password', type: 'password', required: true, minLength: 10, autocomplete: 'new-password' }), maker(() => main.querySelector('form')), el('p', { className: 'soft safe' }, ico('shield'), 'Kept on this server only, scrambled. Nobody can look it up for you.'), go('check', 'Change'))];
   },
   /** The second step: off, being set up, or on. */
   async phone() {
@@ -213,6 +221,13 @@ const PAGES = {
       el('form', { className: 'card narrow', onsubmit: send('start', scan) }, field('lock', 'Your password', { name: 'password', type: 'password', required: true, autocomplete: 'current-password' }), go('forward', 'Set it up'))];
   },
 };
+/** What a person needs to get in, to be passed on once: the password is shown here and kept nowhere it could be read again. */
+function handOver(name, password) {
+  const row = (icon, label, text) => el('div', { className: 'line' }, ico(icon), el('span', { className: 'grow' }, el('small', {}, label), el('b', {}, text)), el('button', { type: 'button', className: 'round', 'aria-label': `Copy: ${label}`, onclick: () => copied(text) }, ico('copy')));
+  say(''); scrollTo(0, 0);
+  main.replaceChildren(head(`Give this to ${name}`, { up: ['people'], about: 'The password is shown only now.' }), el('section', { className: 'card' }, row('web', 'Address', location.origin), row('person', 'Name', name), row('lock', 'Password', password), btn('copy', 'Copy all three', () => copied(`${location.origin}\nName: ${name}\nPassword: ${password}`))), onlyHere() ? hereOnly() : null,
+    steps([['send', 'Tell them', 'In person or by phone is safest'], ['key', 'They change it', 'Their name, then Change password'], ['shield', 'They save it', 'In their password manager']]), link(['people'], 'button go', ico('check'), el('span', {}, 'Done')));
+}
 async function joinLink(u) {
   if (!await sure('company', `Join ${u.name} to a company account?`, 'Whoever opens the link and signs in gets this account. Its password stops working.', 'Make the link')) return;
   try { const { url } = await api('POST', `users/${u.id}/company`, {}); say(''); main.replaceChildren(head('Send this link', { up: ['person', u.id], about: `To ${u.name} only. It works once, for 7 days.` }), el('section', { className: 'card' }, el('input', { value: url, readOnly: true, 'aria-label': 'The link', className: 'wide', onfocus: e => e.target.select() }))); } catch (x) { say(x.message, true); }
@@ -250,14 +265,15 @@ async function show(quiet = false) {
 }
 async function start() {
   me = await api('GET', 'me'); $('header').hidden = !!me.setUp;
+  $('#help').replaceChildren(ico('help'), el('span', {}, 'How it works'));
   $('nav').replaceChildren(...NAV.filter(n => may(n[3])).map(([page, icon, text]) => { const a = link([page], '', ico(icon), el('span', {}, text)); a.dataset.page = page; return a; }));
   $('#me').replaceChildren(face(me.name), el('span', {}, me.name)); $('#me').setAttribute('aria-label', `Your account, ${me.name}`);
   await show();
 }
-addEventListener('hashchange', () => { if (me) show(); });
+addEventListener('hashchange', () => { if (me) show(); else outside(); });
 /* (back from the company sign-in: the ticket is used once and taken out of the address) */
 const ticket = /^#ticket=([\w-]{43})$/.exec(location.hash)?.[1], said = saidInAddress(), company = (await fetch('/api/about').then(r => r.json()).catch(() => ({}))).sso;
 if (ticket || said) history.replaceState(null, '', '/');
 if (ticket) try { const v = await api('POST', 'sso/finish', { ticket }); token = v.token; sessionStorage.setItem('rights', token); } catch (x) { say(x.message, true); }
-if (token) start().catch(x => { if (token) signedOut(); say(x.message, true); }); else signIn();
+if (token) start().catch(x => { if (token) signedOut(); say(x.message, true); }); else outside();
 if (said) say(said, true);

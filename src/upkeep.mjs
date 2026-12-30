@@ -51,7 +51,7 @@ export function backupDaily(store, { every = HOUR, now = () => Date.now(), run =
   let busy = false;
   const look = async () => {
     if (busy) return; busy = true;
-    try { if (now() - store.lastBackup() >= DAY - HOUR / 2 || store.status().backupProblem) console.log((await run()).trim()); }
+    try { if (now() - store.lastBackup() >= DAY - HOUR / 2 || store.status().backupProblem || store.status().backupOldKeys) console.log((await run()).trim()); }
     catch (e) { console.error('[rights] automatic backup failed:', String(e.message).trim()); } finally { busy = false; }
   };
   const timer = setInterval(look, every); timer.unref(); void look();

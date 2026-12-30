@@ -19,6 +19,8 @@ node rights.mjs
 
 Open http://127.0.0.1:8750: the first screen shows what to do, step by step. In PDFBrick, open a PDF and choose Tools, Protect for people.
 
+**On your own PC:** protected files open while the PC is on and the server is running. When it is off or asleep nobody gets a key, unless you allowed reading without a connection; nothing is lost, and files open again when it is back. Start it again after the PC restarts. The address is written into every protected document, so files protected under `127.0.0.1` never open on another computer: set up the real address before you share.
+
 For other computers it needs https. Either give it a certificate or put it behind a proxy that does https:
 
 | Setting | What it is | Without it |
@@ -120,7 +122,16 @@ Whoever has the file and its passphrase can open every document. Keep them in tw
 | `RIGHTS_BACKUP_PASSFILE` | A file with the passphrase, not in that folder |
 | `RIGHTS_BACKUP_KEEP` | How many are kept (14) |
 
-Each backup is restored once to prove it works. When one fails, the People page says why. Write the passphrase down somewhere else as well: if this computer is lost, the file with it is lost too.
+Each backup is restored once to prove it works. When one fails, or the master key was changed after the last one, the People page says so. Write the passphrase down somewhere else as well: if this computer is lost, the file with it is lost too.
+
+**Restoring, step by step:**
+
+1. Stop the server. Move what is left of the old data folder somewhere safe; do not delete it.
+2. `node rights.mjs restore FILE` with `RIGHTS_DATA` set to an empty folder, under the account the server runs as.
+3. Wait for "Restored ... documents". Every key has then been read back.
+4. Look through who may open what, then start the server and make a new backup.
+
+**It was interrupted** (power cut, closed window)? The server refuses to start there and says so. Run the same command again: it clears what the unfinished restore left, and nothing else, and starts from the beginning. The backup file is never changed.
 
 A restored server is as it was on the day of the backup. Access you took away after that day is back, so look through the documents before you start it.
 
