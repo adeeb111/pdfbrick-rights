@@ -40,9 +40,9 @@ export function say(text, bad = false) {
   s.replaceChildren(ico(bad ? 'warn' : 'check'), el('span', { className: 'grow' }, text), el('button', { type: 'button', 'aria-label': 'Close this message', onclick: () => say('') }, ico('close')));
   if (!bad) gone = setTimeout(() => say(''), 6000);
 }
-/** Asks before something that matters: true for yes. */
-export const sure = (icon, title, text, yes) => new Promise(done => {
-  const d = el('dialog', { 'aria-label': title, onclose: () => { d.remove(); done(d.returnValue === 'yes'); } }, el('form', { method: 'dialog' }, el('span', { className: 'big' }, ico(icon)), el('h2', {}, title), text ? el('p', { className: 'soft' }, text) : null,
+/** Asks before something that matters: true for yes. `more`: what it would do, shown above the buttons. */
+export const sure = (icon, title, text, yes, more = []) => new Promise(done => {
+  const d = el('dialog', { 'aria-label': title, onclose: () => { d.remove(); done(d.returnValue === 'yes'); } }, el('form', { method: 'dialog' }, el('span', { className: 'big' }, ico(icon)), el('h2', {}, title), text ? el('p', { className: 'soft' }, text) : null, ...more,
     el('div', { className: 'two' }, el('button', { value: 'no', autofocus: true }, 'Cancel'), el('button', { className: 'go', value: 'yes' }, yes))));
   document.body.append(d); d.showModal();
 });

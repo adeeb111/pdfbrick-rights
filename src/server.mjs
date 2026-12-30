@@ -140,7 +140,7 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
     /* (what a part answers: its method, address, who may ask, and the work) */
     for (const p of PARTS) for (const [method, re, role, work, { most } = {}] of p.routes ?? []) if ((m = is(method, re))) {
       if (role === 'admin') admin(me); else if (role === 'author') author(me); else if (role !== 'any') throw new Error(`Who may ask ${path}?`);
-      return await work({ store, part: store[p.name], me, m, query: new URL(req.url, 'http://x').searchParams, body: async () => { const b = await bodyOf(req, most); still(); return b; } }) ?? {};
+      return await work({ store, server: { version: VERSION, https: !!tls || proxy }, part: store[p.name], me, m, query: new URL(req.url, 'http://x').searchParams, body: async () => { const b = await bodyOf(req, most); still(); return b; } }) ?? {};
     }
     throw new Refused(404, 'not-found', 'There is nothing here.');
   }

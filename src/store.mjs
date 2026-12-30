@@ -183,6 +183,15 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     return { rights: RIGHTS.filter(r => on.some(g => g.rights.split(' ').includes(r))).join(' '), until: ends.length ? Math.min(...ends) : null, offline: Math.min(...on.map(g => g.offline)), revoked: null };
   };
 
+  /** The documents a person may have something on, so not every one has to be put to `decide`: a wide net, never the answer.
+   *  `null`: it could be any, because a part gives access and does not say where. */
+  const reach = user => {
+    const more = parts.filter(p => p.grants).map(p => p.reach?.({ user }) ?? null); if (more.includes(null)) return null;
+    return [...new Set([...q('SELECT doc FROM grants WHERE user = ? UNION SELECT g.doc FROM group_grants g JOIN members m ON m.grp = g.grp WHERE m.user = ?').all(user, user).map(r => r.doc), ...more.flat()])];
+  };
+  /** Everything the parts themselves gave this person by name is taken away. */
+  const forget = (me, user) => { for (const p of parts) p.forget?.({ me, user, at: now() }); };
+
   /** The device a document is opened on, kept so a lost one can be shut out. */
   const seen = (me, device) => {
     const id = device?.id, label = typeof device?.label === 'string' ? device.label.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 80) : '';
@@ -224,7 +233,10 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     /* (what counts openings does so here, once everything else has said yes; it may still refuse, and then nothing was counted) */
     if (opening) { try { r = together(() => { for (const p of parts) { const x = p.opening?.({ d, me, g: r.g, at, device: on }); if (x?.no) throw x; } const last = decide(d, me.id, at); if (last.no) throw last; return last; }); } catch (e) { if (!e.no) throw e; no(...e.no); } }
     const g = r.g, last = at + g.offline * 3_600_000;
-    return { d, on, licence: { v: 1, doc: d.id, title: d.title, user: me.id, name: me.name, device: on.id, rights: g.rights ? g.rights.split(' ') : [], issued: at, until: g.until, offlineUntil: g.offline ? Math.min(last, g.until ?? last) : null, recheck: RECHECK, watermark: !!d.watermark } };
+    const made = { d, on, licence: { v: 1, doc: d.id, title: d.title, user: me.id, name: me.name, device: on.id, rights: g.rights ? g.rights.split(' ') : [], issued: at, until: g.until, offlineUntil: g.offline ? Math.min(last, g.until ?? last) : null, recheck: RECHECK, watermark: !!d.watermark } };
+    /* (after an opening and after every renewal: only here is it known until when it can be read offline) */
+    for (const p of parts) p.given?.({ d, me, device: on, licence: made.licence, at });
+    return made;
   };
 
   /** Whether this account has to set up its second step before it can do anything else. */
@@ -251,7 +263,7 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
   /* ---- the parts, each with what it needs of the core and nothing it could go around */
   /** A newer version of a document (collections.mjs): each part copies what it keeps about the old one, so nothing it had shut opens again. */
   const carry = (from, to) => { for (const p of parts) p.carry?.({ from, to }); };
-  const core = { q, now, log, together, rehearse, allTogether, mustSet, newName, person, again, groupOf, managed, cleanName, folded, people, setGrant, checkRights, checkUntil, checkOffline, decide, carry, meta, setMeta, seal, unseal, bad, Refused, RIGHTS };
+  const core = { dir, q, now, log, together, rehearse, reach, forget, person, again, groupOf, managed, cleanName, folded, people, setGrant, checkRights, checkUntil, checkOffline, decide, meta, setMeta, seal, unseal, bad, Refused, RIGHTS, allTogether, mustSet, newName, carry };
   parts.push(...PARTS.map(p => ({ name: p.name, ...p.make?.(core) })));
 
   return {

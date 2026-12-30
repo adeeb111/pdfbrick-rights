@@ -180,6 +180,9 @@ function make(core) {
   return {
     can,
     /* (inside one collection, too, what a person has by name comes before their groups) */
+    /* (every document of a collection shared with them or a group of theirs, also a closed one: `decide` judges) */
+    reach: ({ user }) => q("SELECT DISTINCT x.doc FROM collections_docs x JOIN collections_grants g ON g.col = x.col WHERE g.revoked IS NULL AND ((g.kind = 'person' AND g.who = ?) OR (g.kind = 'group' AND g.who IN (SELECT grp FROM members WHERE user = ?)))").all(user, user).map(r => r.doc),
+    forget: ({ user, at }) => { q("UPDATE collections_grants SET revoked = ? WHERE kind = 'person' AND who = ? AND revoked IS NULL").run(at, user); },
     grants: ({ doc, user }) => q(`SELECT g.rights, g.until, g.offline, g.revoked FROM ${LAID} JOIN collections_grants g ON g.col = c.id WHERE x.doc = ? AND ${COUNTS} AND ((g.kind = 'person' AND g.who = ?)
       OR (g.kind = 'group' AND g.who IN (SELECT grp FROM members WHERE user = ?) AND NOT EXISTS (SELECT 1 FROM collections_grants y WHERE y.col = c.id AND y.kind = 'person' AND y.who = ?)))`).all(doc, user, user, user),
     gate({ d, user, at }) {

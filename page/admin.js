@@ -78,6 +78,8 @@ const cards = async (kind, ...about) => (await Promise.all(parts.map(p => p[kind
 /* (a document's page stays short: what most people never need is folded away) */
 let unfolded = false;
 const extras = async d => { const l = await cards('docCards', d); return l.length ? el('details', { className: 'extras', open: unfolded, ontoggle: e => { unfolded = e.target.open; } }, el('summary', { className: 'card line' }, ico('settings'), el('span', { className: 'grow' }, el('b', {}, 'More choices'), el('small', {}, 'Limits, newer version, confirm reading, phone')), ico('plus')), ...l) : null; };
+/** `sure`, with what the parts can tell of it before (src/parts/README.md: `before`). */
+const sureOf = async (about, ...ask) => sure(...ask, await cards('before', about));
 const PAGES = {
   async home() {
     const big = (parts, icon, title, text) => el('a', { className: 'door', href: typeof parts === 'string' ? parts : to(...parts) }, el('span', { className: 'big' }, ico(icon)), el('b', {}, title), el('small', {}, text));
@@ -110,12 +112,12 @@ const PAGES = {
     const person = p => el('div', { className: 'line who' }, face(p.name, !!p.group), el('span', { className: 'grow' }, el('b', {}, p.name), p.group ? el('small', {}, count(p.members, 'person', 'people')) : null,
       el('span', { className: 'tags' }, p.revoked ? null : tag('read', 'Read'), ...(p.revoked ? [] : p.rights.map(r => tag(r, NAMES[r]))), state(p) ? tag(...state(p)) : null, !p.revoked && p.offline ? tag('offline', OFFLINE.find(([h]) => h === p.offline)?.[1] ?? count(p.offline, 'hour', 'hours')) : null)),
       link(['give', d.id, p.group ? 'group' : 'person', p.name], 'button', ico(p.revoked ? 'back' : 'edit'), el('span', {}, p.revoked ? 'Give back' : 'Change')),
-      p.revoked ? null : btn('close', 'Take away', act(async () => { if (!await sure('lock', `Take it away from ${p.name}?`, 'They can no longer open it. You can give it back later.', 'Take away')) return false; await api('POST', `docs/${d.id}/revoke`, p.group ? { group: p.name } : { name: p.name }); }, `${p.name} can no longer open it.`)));
+      p.revoked ? null : btn('close', 'Take away', act(async () => { if (!await sureOf({ what: 'take', doc: d.id, name: p.name, group: !!p.group }, 'lock', `Take it away from ${p.name}?`, 'They can no longer open it. You can give it back later.', 'Take away')) return false; await api('POST', `docs/${d.id}/revoke`, p.group ? { group: p.name } : { name: p.name }); }, `${p.name} can no longer open it.`)));
     return [head(d.title, { up: ['docs'], about: `Shared by ${d.owner}, ${day(d.created)}` }),
       d.revoked ? el('section', { className: 'card warned' }, el('div', { className: 'line' }, ico('lock'), el('span', { className: 'grow' }, el('b', {}, 'Closed to everyone'), el('small', {}, 'Nobody below can open it now')))) : null,
       el('section', { className: 'card' }, el('div', { className: 'row' }, el('h2', { className: 'grow' }, 'Who may open it'), link(['give', d.id], 'button go', ico('plus'), el('span', {}, 'Add'))), on.map(person), off.length ? el('details', {}, el('summary', {}, `Taken away (${off.length})`), off.map(person)) : null),
       el('section', { className: 'card' },
-        toggle('lock', 'Closed to everyone', 'Shuts it at once, also for people above', !!d.revoked, async v => { if (v && !await sure('lock', 'Close it to everyone?', 'Nobody can open it until you switch this off.', 'Close it')) return; await api('PATCH', `docs/${d.id}`, { revoked: v }); say(v ? 'Closed to everyone.' : 'Open again.'); }),
+        toggle('lock', 'Closed to everyone', 'Shuts it at once, also for people above', !!d.revoked, async v => { if (v && !await sureOf({ what: 'close', doc: d.id }, 'lock', 'Close it to everyone?', 'Nobody can open it until you switch this off.', 'Close it')) return; await api('PATCH', `docs/${d.id}`, { revoked: v }); say(v ? 'Closed to everyone.' : 'Open again.'); }),
         toggle('name', 'Name across the pages', 'Each reader sees their own name on it', d.watermark, async v => { await api('PATCH', `docs/${d.id}`, { watermark: v }); say(v ? 'Each reader sees their own name.' : 'No name on the pages.'); }),
         line('clock', 'What happened', 'Who opened it and when', ['past', d.id]), me.role === 'admin' ? line('send', 'Hand it over', `To someone else than ${d.owner}`, ['hand', d.id]) : null), await extras(d)];
   },
@@ -182,7 +184,7 @@ const PAGES = {
         company && !u.company ? line('company', 'Company sign-in', 'Make a link that joins the two', () => joinLink(u)) : null,
         u.second && !own ? line('phone', 'Phone lost', 'Take the phone code off', act(async () => { if (!await sure('phone', `Take ${u.name}'s phone code off?`, `Only when you are sure it is ${u.name} who asks.`, 'Take off')) return false; await api('PATCH', `users/${id}`, { second: false }); }, `${u.name} can set up a new phone now.`)) : null,
         line('computer', 'Devices', 'Shut out one that was lost', ['devices', id])),
-      el('section', { className: 'card' }, toggle('power', 'Account is on', 'Off signs them out and keeps them out', !!u.active, async v => { if (!v && !await sure('power', `Turn ${u.name} off?`, 'They are signed out and cannot sign in.', 'Turn off')) return; await api('PATCH', `users/${id}`, { active: v }); say(v ? `${u.name} can sign in again.` : `${u.name} is out.`); })), ...await cards('personCards', u)];
+      el('section', { className: 'card' }, toggle('power', 'Account is on', 'Off signs them out and keeps them out', !!u.active, async v => { if (!v && !await sureOf({ what: 'off', user: id }, 'power', `Turn ${u.name} off?`, 'They are signed out and cannot sign in.', 'Turn off')) return; await api('PATCH', `users/${id}`, { active: v }); say(v ? `${u.name} can sign in again.` : `${u.name} is out.`); })), ...await cards('personCards', u)];
   },
   async password(id) {
     const u = (await api('GET', 'users')).users.find(x => x.id === id); if (!u) throw new Error('This account is not here any more.');
@@ -202,12 +204,12 @@ const PAGES = {
   },
   async group(id) {
     const g = (await api('GET', 'groups')).groups.find(x => x.id === id); if (!g) throw new Error('This group is not here any more.');
-    const { users } = await api('GET', 'users'), picks = el('div', { className: 'picks' }), put = (name, on) => act(() => api('POST', `groups/${id}/members`, { name, on }), on ? `${name} is in.` : `${name} is out.`);
+    const { users } = await api('GET', 'users'), picks = el('div', { className: 'picks' }), put = (name, on) => act(async () => { if (!on && !await sureOf({ what: 'leave', group: id, name }, 'group', `Take ${name} out?`, `${name} can no longer open what only this group may.`, 'Take out')) return false; await api('POST', `groups/${id}/members`, { name, on }); }, on ? `${name} is in.` : `${name} is out.`);
     const rest = users.filter(u => u.active && !g.members.includes(u.name)), draw = (w = '') => picks.replaceChildren(...rest.filter(u => u.name.toLowerCase().includes(w)).slice(0, 24).map(u => el('button', { type: 'button', className: 'pick', onclick: put(u.name, true) }, face(u.name), u.name, ico('plus')))); draw();
     return [head(g.name, { up: ['groups'], face: face(g.name, true), about: count(g.members.length, 'person', 'people') }),
       g.members.length ? el('section', { className: 'card' }, g.members.map(n => el('div', { className: 'line who' }, face(n), el('b', { className: 'grow' }, n), btn('close', 'Take out', put(n, false))))) : null,
       el('section', { className: 'card' }, el('h2', {}, 'Put someone in'), rest.length > 24 ? el('span', { className: 'in' }, ico('search'), el('input', { type: 'search', placeholder: 'Find a name', 'aria-label': 'Find a name', oninput: e => draw(e.target.value.trim().toLowerCase()) })) : null, rest.length ? picks : el('p', { className: 'soft' }, 'Everyone is in it.')),
-      el('section', { className: 'card' }, line('trash', 'Remove this group', 'Its people stay', act(async () => { if (!await sure('trash', `Remove ${g.name}?`, 'People who can open something only through it no longer can.', 'Remove')) return false; await api('DELETE', `groups/${id}`); }, 'Group removed.', ['groups']))), ...await cards('groupCards', g)];
+      el('section', { className: 'card' }, line('trash', 'Remove this group', 'Its people stay', act(async () => { if (!await sureOf({ what: 'group', group: id }, 'trash', `Remove ${g.name}?`, 'People who can open something only through it no longer can.', 'Remove')) return false; await api('DELETE', `groups/${id}`); }, 'Group removed.', ['groups']))), ...await cards('groupCards', g)];
   },
 
   /* ---- one's own account */
@@ -262,7 +264,7 @@ async function past(path, changes = false) {
   list.append(...(log.length ? entries(log) : [empty('clock', 'Nothing yet')])); box.append(el('div', { className: 'halves', role: 'group', 'aria-label': 'What to show' }, half('Everything', false), half('Only changes', true)), list, more); return box;
 }
 
-const parts = PARTS.map(make => make({ api, act, head, line, link, toggle, show, move, to, me: () => me, may, day, clock, count, endOf, oneDoc, docRow, past, copyAddress: copied, RIGHTS, NAMES, OFFLINE }));
+const parts = PARTS.map(make => make({ api, act, head, line, link, toggle, show, move, to, me: () => me, may, day, clock, count, endOf, oneDoc, docRow, past, entries, sureOf, copyAddress: copied, RIGHTS, NAMES, OFFLINE }));
 for (const p of parts) { Object.assign(PAGES, p.pages); Object.assign(UNDER, p.under); Object.assign(DID, p.did); }
 
 /* ---- drawing a screen */
