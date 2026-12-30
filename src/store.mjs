@@ -210,8 +210,8 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     const on = seen(me, device), at = now(); let r = decide(d, me.id, at);
     if (r.no) no(...r.no);
     if (on.off) no('device-off', 'This device was shut out. Ask the person who manages the server.');
-    /* (what counts openings does so here, once everything else has said yes; it may still refuse) */
-    if (opening) { r = together(() => { for (const p of parts) { const x = p.opening?.({ d, me, g: r.g, at, device: on }); if (x?.no) return x; } return decide(d, me.id, at); }); if (r.no) no(...r.no); }
+    /* (what counts openings does so here, once everything else has said yes; it may still refuse, and then nothing was counted) */
+    if (opening) { try { r = together(() => { for (const p of parts) { const x = p.opening?.({ d, me, g: r.g, at, device: on }); if (x?.no) throw x; } const last = decide(d, me.id, at); if (last.no) throw last; return last; }); } catch (e) { if (!e.no) throw e; no(...e.no); } }
     const g = r.g, last = at + g.offline * 3_600_000;
     return { d, on, licence: { v: 1, doc: d.id, title: d.title, user: me.id, name: me.name, device: on.id, rights: g.rights ? g.rights.split(' ') : [], issued: at, until: g.until, offlineUntil: g.offline ? Math.min(last, g.until ?? last) : null, recheck: RECHECK, watermark: !!d.watermark } };
   };
