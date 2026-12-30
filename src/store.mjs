@@ -238,7 +238,7 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
   };
 
   /* ---- the parts, each with what it needs of the core and nothing it could go around */
-  const core = { q, now, log, together, person, again, groupOf, managed, cleanName, folded, people, setGrant, checkRights, checkUntil, checkOffline, decide, meta, setMeta, seal, unseal, bad, Refused, RIGHTS };
+  const core = { q, now, log, together, person, again, groupOf, managed, cleanName, newName, folded, people, setGrant, checkRights, checkUntil, checkOffline, decide, meta, setMeta, seal, unseal, bad, Refused, RIGHTS };
   parts.push(...PARTS.map(p => ({ name: p.name, ...p.make?.(core) })));
 
   return {

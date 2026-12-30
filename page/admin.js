@@ -90,7 +90,7 @@ const PAGES = {
   async share() {
     const site = location.origin;
     return [head('Share a PDF', { up: ['docs'] }), howTo(),
-      el('section', { className: 'card' }, el('h2', {}, 'PDFBrick asks for this address'), el('div', { className: 'row' }, el('input', { value: site, readOnly: true, 'aria-label': 'Address of this server', className: 'grow', onfocus: e => e.target.select() }), btn('copy', 'Copy', () => copied(site))), el('p', { className: 'soft' }, 'The file stays with you. This server keeps only its key.')), onlyHere() ? hereOnly() : null];
+      el('section', { className: 'card' }, el('h2', {}, 'PDFBrick asks for this address'), el('div', { className: 'row' }, el('input', { value: site, readOnly: true, 'aria-label': 'Address of this server', className: 'grow', onfocus: e => e.target.select() }), btn('copy', 'Copy', () => copied(site))), el('p', { className: 'soft' }, 'The file stays with you. This server keeps only its key.')), onlyHere() ? hereOnly() : null, ...await cards('shareCards')];
   },
   async docs() {
     const { docs, more } = await someDocs(), action = link(['share'], 'button go', ico('plus'), el('span', {}, 'Share a PDF'));
@@ -165,7 +165,7 @@ const PAGES = {
   async add() {
     return [head('Add a person', { up: ['people'] }), el('form', { onsubmit: async e => { e.preventDefault(); const f = new FormData(e.target), b = e.submitter, name = f.get('name').trim(), password = f.get('password'); if (b) b.disabled = true; try { await api('POST', 'users', { name, password, role: f.get('role') }); handOver(name, password); } catch (x) { say(x.message, true); if (b) b.disabled = false; } } },
       el('section', { className: 'card' }, field('person', 'Name', { name: 'name', required: true, autocomplete: 'off' }), field('lock', 'First password (10 letters or more)', { name: 'password', type: 'password', required: true, minLength: 10, autocomplete: 'new-password' }), maker(() => main.querySelector('form'))),
-      el('section', { className: 'card' }, el('h2', {}, 'What they do here'), tiles('role', ROLES, { chosen: ['reader'] })), go('check', 'Add'))];
+      el('section', { className: 'card' }, el('h2', {}, 'What they do here'), tiles('role', ROLES, { chosen: ['reader'] })), go('check', 'Add')), ...await cards('addCards')];
   },
   async person(id) {
     const u = (await api('GET', 'users')).users.find(x => x.id === id); if (!u) throw new Error('This account is not here any more.'); const own = u.name === me.name;
@@ -243,7 +243,7 @@ const DID = { opened: ['read', 'opened it'], protected: ['lock', 'protected it']
 function entries(l, last = '') {
   return l.flatMap(x => {
     const d = day(x.at), [icon, words] = DID[x.what] ?? ['clock', x.what], about = [x.title, x.about?.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/, s => day(Date.parse(s)))].filter((v, i, a) => v && a.indexOf(v) === i).join(': '), top = d !== last; last = d;
-    return [top ? el('h2', { className: 'day' }, d === day(Date.now()) ? 'Today' : d) : null, el('div', { className: 'line' }, ico(icon), el('span', { className: 'grow' }, el('b', {}, x.who ?? 'Someone'), ` ${words}`, about ? el('small', {}, about) : null), el('time', { className: 'soft' }, clock(x.at)))].filter(Boolean);
+    return [top ? el('h2', { className: 'day' }, d === day(Date.now()) ? 'Today' : d) : null, el('div', { className: 'line' }, ico(icon), el('span', { className: 'grow' }, el('b', {}, x.who ?? 'Someone'), ` ${words}`, about ? (about.length > 200 ? el('details', {}, el('summary', {}, 'Show all'), el('small', {}, about)) : el('small', {}, about)) : null), el('time', { className: 'soft' }, clock(x.at)))].filter(Boolean);
   });
 }
 /** Newest first, 500 lines at a time. */

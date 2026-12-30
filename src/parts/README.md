@@ -25,8 +25,10 @@ showing or changing a document: it lets in its owner and admins and tells everyo
 `/ui.js` has `el, btn, go, ico, tiles, steps, empty, sure, field, tag, face, say`. It gives any of:
 
 - `pages: { route: async (...rest) => [elements] }`, `under: { route: 'nav page' }`, `nav: [[route, icon, name, role]]` (rarely), `doors: [[[route], icon, title, text, role]]` (big tiles on the first screen).
-- `homeCards()`, `docCards(d)`, `personCards(user)`, `groupCards(group)`, `docsCards()`, `peopleCards()`: elements added to those screens.
+- `homeCards()`, `docCards(d)`, `personCards(user)`, `groupCards(group)`, `docsCards()`, `peopleCards()`, `shareCards()` (Share a PDF), `addCards()` (Add a person): elements added to those screens.
 - `did: { 'what is in the log': [icon, 'said in plain words'] }`.
+
+A section with the class `sheet` is printed alone, without the rest of the screen.
 
 No inline styles or scripts (the server forbids them), no `innerHTML` with anything a person typed, no text longer than two
 lines, a picture beside every choice, nothing shown only on hover.

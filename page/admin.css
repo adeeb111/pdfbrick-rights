@@ -137,6 +137,15 @@ progress::-moz-progress-bar { background: var(--good); }
 .new:hover { background: var(--hover); }
 .safe { display: flex; align-items: center; gap: 8px; font-size: 14px; text-align: left; }
 
+/* a list typed or pasted in; slips to cut out, each kept whole on its page */
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+textarea { width: 100%; padding: 12px; font: inherit; color: inherit; border: 1px solid var(--field); border-radius: 8px; background: var(--surface); resize: vertical; }
+.middle { text-align: center; }
+.slips { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+.slip { padding: 14px; border: 1px dashed var(--field); break-inside: avoid; background: var(--surface); }
+.slip b { display: block; margin-bottom: 6px; }
+.slip .word { font-family: ui-monospace, Consolas, monospace; }
+
 /* fields */
 .field { display: grid; gap: 6px; text-align: left; }
 .in { position: relative; display: flex; align-items: center; }
@@ -187,6 +196,6 @@ dialog .two { width: 100%; margin-top: 8px; }
   .tiles.small .tile { padding: 12px 28px 12px 10px; gap: 6px; }
   h1 { font-size: 22px; }
 }
-@media print { header, button, #said, .head .button, .go { display: none !important; } }
+@media print { header, button, #said, .head .button, .go { display: none !important; } main:has(.sheet) > :not(:has(.sheet), .sheet), .stack:has(> .sheet) > :not(.sheet) { display: none; } }
 /* (four doors stand two by two, never three and one left over) */
 @media (min-width: 640px) and (max-width: 1240px) { .doors:has(> :nth-child(4)) { grid-template-columns: 1fr 1fr; } }
