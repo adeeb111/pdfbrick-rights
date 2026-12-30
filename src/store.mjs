@@ -1,4 +1,5 @@
-/* What the server keeps: people, sessions, each document's key and who may open it, and a log. Never the document.
+/* What the server keeps: people, sessions, each document's key and who may open it, and a log. Never the document
+   (parts/files.mjs can keep the locked file, when an admin switches that on).
    Document keys are stored encrypted with the master key, which is in a file of its own (keys.mjs). */
 import { DatabaseSync } from 'node:sqlite';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
@@ -263,12 +264,17 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
   /* ---- the parts, each with what it needs of the core and nothing it could go around */
   /** A newer version of a document (collections.mjs): each part copies what it keeps about the old one, so nothing it had shut opens again. */
   const carry = (from, to) => { for (const p of parts) p.carry?.({ from, to }); };
-  const core = { dir, q, now, log, together, rehearse, reach, forget, person, again, groupOf, managed, cleanName, folded, people, setGrant, checkRights, checkUntil, checkOffline, decide, meta, setMeta, seal, unseal, bad, Refused, RIGHTS, allTogether, mustSet, newName, carry };
+  /** Why a document is shut to whoever asks, as refusals: for what is given without knowing the person, like a link to its
+   *  locked file. It never gives access; that is `decide` alone. */
+  const shut = (d, at) => [d.revoked ? ['revoked', 'Access to this document was taken away.'] : null, ...parts.map(p => p.gate?.({ d, user: '', g: { rights: '', until: null, offline: 0, revoked: null }, at })?.no)].filter(Boolean);
+  const core = { dir, q, now, log, together, rehearse, reach, forget, person, again, groupOf, managed, cleanName, folded, people, setGrant, checkRights, checkUntil, checkOffline, decide, meta, setMeta, seal, unseal, bad, Refused, RIGHTS, allTogether, mustSet, newName, carry, shut };
   parts.push(...PARTS.map(p => ({ name: p.name, ...p.make?.(core) })));
 
   return {
     ...Object.fromEntries(parts.map(p => [p.name, p.can ?? {}])),
     close: () => db.close(),
+    /** Once, by the server itself and by no other command: a part clears what the last run left behind. */
+    started() { for (const p of parts) p.started?.(); },
     /** `still`: asked after the password was worked out, which takes a moment: whether the one who asks still may. */
     async addUser(by, { name, password, role }, still = () => {}) {
       const n = newName(name); checkPassword(password);
@@ -559,7 +565,7 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     },
     /** 500 at a time, from `before` back. `changes`: without what was opened, refused and signed in, so many of those cannot hide who was given access. */
     log(me, doc, { before, changes } = {}) {
-      const from = Number.isSafeInteger(before) ? before : Number.MAX_SAFE_INTEGER, only = changes ? "AND what NOT IN ('opened', 'refused', 'signed in', 'signed in with the company account', 'signed in with a code on paper', 'looked things up', 'sign-in refused', 'second step refused', 'password change refused')" : '';
+      const from = Number.isSafeInteger(before) ? before : Number.MAX_SAFE_INTEGER, only = changes ? "AND what NOT IN ('opened', 'refused', 'signed in', 'signed in with the company account', 'signed in with a code on paper', 'looked things up', 'sign-in refused', 'second step refused', 'password change refused', 'file given', 'file given by a link')" : '';
       if (doc) { const d = managed(me, doc); return q(`SELECT id, at, who, what, about FROM log WHERE doc = ? AND id < ? ${only} ORDER BY id DESC LIMIT 500`).all(d.id, from); }
       if (me.role !== 'admin') throw new Refused(403, 'admin-only', 'Only an admin can do this.');
       return q(`SELECT l.id, l.at, l.who, l.what, l.about, d.title FROM log l LEFT JOIN docs d ON d.id = l.doc WHERE l.id < ? ${only} ORDER BY l.id DESC LIMIT 500`).all(from);

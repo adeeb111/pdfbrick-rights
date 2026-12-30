@@ -33,10 +33,10 @@ export const onlyHere = () => /^(localhost|127\.|\[::1\])/.test(location.hostnam
 
 export const how = () => [
   part('A locked box, and a key you control', 'You send the file as always. It opens only with a key, and the key stays here.', scenes([
-    ['lock', 'You lock it', 'PDFBrick locks the PDF on your computer. Only the key comes here.'], ['send', 'You send it', 'By mail, chat or a USB stick. Without the key it is only scrambled letters.'],
+    ['lock', 'You lock it', 'PDFBrick locks the PDF on your computer. Its key comes here.'], ['send', 'You send it', 'By mail, chat or a USB stick. Without the key it is only scrambled letters.'],
     ['ask', 'They ask for the key', 'They sign in with their name. If you said yes, it opens.'], ['back', 'You can stop it', 'Changed your mind? Take the key back, even after they have the file.']], true)),
   part('Where is everything kept?', 'There is no PDFBrick company server. This one runs on the computer of the person who set it up.', scenes([
-    ['nothere', 'Your document: with you', 'It never comes to this server, only its title.'], ['scrambled', 'Passwords: on this server', 'Scrambled for good. Nobody can read them, not even who runs it.'],
+    ['nothere', 'Your document: with you', 'It comes here only if you put the locked file here yourself. Its title always does.'], ['scrambled', 'Passwords: on this server', 'Scrambled for good. Nobody can read them, not even who runs it.'],
     ['keys', 'Keys: on this server', 'With who may open what. This is what a backup saves.'], ['tab', 'In this browser: no password', 'Only that you are signed in, until you close the tab, and a number for this device.']])),
   part('What if...', '', el('div', { className: 'card' },
     what('power', 'The server computer restarts?', 'Nothing is lost. Everything is on its disk. Protected files open again as soon as the server program runs again.', true),

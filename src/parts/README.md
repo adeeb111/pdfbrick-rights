@@ -17,10 +17,15 @@ are read when the server starts; nothing has to be listed anywhere.
   - `given({ d, me, device, licence, at })`: called after every opening and every renewal, with what was handed out; may write.
   - `reach({ user })`: for a part with `grants`: the ids of the documents it may give this person something on. Too many is fine, too few is not. Without it, "What will happen" and "Answers" stay right but look at every document.
   - `forget({ me, user, at })`: takes away everything the part gave this person by name ("Remove from everything", inside a transaction).
+  - `started()`: once, when the server itself starts (not at a backup or another command that runs beside it): clears what the last run left behind.
 - `keyed`: `{ at: '/api/NAME/', who, routes }`, for callers that carry a secret of the part's own kind in the Authorization header instead of a session (assistants.mjs). Asked before any session, and everything under `at` belongs to the part alone, so choose an address nothing else begins with.
   - `who({ store, part, secret, first })` gives the one who acts, or refuses. It is asked again when the body has arrived, then without `first`. The secret must not look like a session (43 letters), or it could be tried as one.
   - `routes`: as below but without a role: `[method, /^\/api\/NAME\/...$/, work, { most }]`. What is not listed is refused.
 - `routes`: `[method, /^\/api\/...$/, 'any' | 'author' | 'admin', async ({ store, server, part, me, m, query, body }) => answer, { most }]`. Core addresses come first.
+  - `{ raw: true }` for a route that takes or gives a whole file. Its work also gets `req` (the body, not read yet: count it while it arrives, with `req.iterator({ destroyOnReturn: false })` so a refusal can still be said), `still()` (ask it once everything is here), `patient()` (more than the usual 20 seconds, but never a minute of silence) and `begin(type, size, headers)` (starts an answer that is not JSON, with the usual headers, and gives the stream to write to; return nothing then).
+  - Role `'link'`: nobody signs in; a secret of the part's own, sent in the body and never in the address, is the proof. The work gets `part, body, tries, patient, begin`. Call `tries.check()` before looking the secret up and `tries.miss()` when it is wrong, with nothing awaited between them.
+
+`core.dir` is the data folder. `core.shut(d, at)` tells why a document is shut to everybody, for what is given without knowing the person.
 
 Rules: `core.decide(d, userId, at)` is the only judge of access; never work it out again. `core.managed(me, id)` before
 showing or changing a document: it lets in its owner and admins and tells everyone else it does not exist. Changes go in
@@ -36,7 +41,7 @@ nothing of it outside the database and, once it has begun to write, waits for no
 `/ui.js` has `el, btn, go, ico, tiles, steps, empty, sure, field, tag, face, say`. It gives any of:
 
 - `pages: { route: async (...rest) => [elements] }`, `under: { route: 'nav page' }`, `nav: [[route, icon, name, role]]` (an entry in the menu on the left; rarely), `doors: [[[route], icon, title, text, role]]` (big tiles on the first screen).
-- `homeCards()`, `docCards(d)`, `personCards(user)`, `groupCards(group)`, `docsCards()`, `peopleCards()`, `shareCards()` (Share a PDF), `addCards()` (Add a person): elements added to those screens.
+- `homeCards()`, `docCards(d)`, `personCards(user)`, `groupCards(group)`, `docsCards()`, `peopleCards()`, `shareCards()` (Share a PDF), `backupCards()` (Backup), `addCards()` (Add a person): elements added to those screens.
 - `before(about)`: elements shown in the question before a change. `about.what` is `off` (with `user`), `leave` (`group`, `name`), `group` (`group`), `take` (`doc`, `name`, `group`: whether it is one) or `close` (`doc`). To ask it yourself: `sureOf(about, icon, title, text, yes)`.
 - `did: { 'what is in the log': [icon, 'said in plain words'] }`.
 

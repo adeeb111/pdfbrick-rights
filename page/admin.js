@@ -99,7 +99,7 @@ const PAGES = {
   async share() {
     const site = location.origin;
     return [head('Share a PDF', { up: ['docs'] }), howTo(),
-      el('section', { className: 'card' }, el('h2', {}, 'PDFBrick asks for this address'), el('div', { className: 'row' }, el('input', { value: site, readOnly: true, 'aria-label': 'Address of this server', className: 'grow', onfocus: e => e.target.select() }), btn('copy', 'Copy', () => copied(site))), el('p', { className: 'soft' }, 'The file stays with you. This server keeps only its key.')), onlyHere() ? hereOnly() : null, ...await cards('shareCards')];
+      el('section', { className: 'card' }, el('h2', {}, 'PDFBrick asks for this address'), el('div', { className: 'row' }, el('input', { value: site, readOnly: true, 'aria-label': 'Address of this server', className: 'grow', onfocus: e => e.target.select() }), btn('copy', 'Copy', () => copied(site))), el('p', { className: 'soft' }, 'The file stays with you unless you put it here yourself. This server keeps its key.')), onlyHere() ? hereOnly() : null, ...await cards('shareCards')];
   },
   async docs() {
     const { docs, more } = await someDocs(), action = link(['share'], 'button go', ico('plus'), el('span', {}, 'Share a PDF'));
@@ -169,7 +169,7 @@ const PAGES = {
     return [head('Backup', { up: ['people'], about: s.lastBackup ? `Last one ${day(s.lastBackup)}` : 'None yet' }), s.backupProblem ? el('section', { className: 'card warned' }, el('div', { className: 'line' }, ico('warn'), el('span', {}, el('b', {}, 'The last one failed'), el('small', {}, s.backupProblem)))) : s.backupOldKeys ? el('section', { className: 'card warned' }, el('div', { className: 'line' }, ico('warn'), el('span', {}, el('b', {}, 'Backup has the old key'), el('small', {}, 'The main key was changed after it. Make a new one.')))) : null,
       steps([['computer', 'Go to the server', 'The computer it runs on'], ['save', 'Make the file', 'With the line below'], ['shield', 'Keep it elsewhere', 'Its passphrase apart from it']]),
       el('section', { className: 'card' }, el('pre', { className: 'paper' }, 'node rights.mjs backup FILE'), el('p', { className: 'soft' }, 'If this server breaks without a backup, no document can ever be opened again.')),
-      el('section', { className: 'card' }, line('help', 'What is in it, and why?', 'Where everything is kept, in pictures', ['how']))];
+      el('section', { className: 'card' }, line('help', 'What is in it, and why?', 'Where everything is kept, in pictures', ['how'])), ...await cards('backupCards')];
   },
   async add() {
     return [head('Add a person', { up: ['people'] }), el('form', { onsubmit: async e => { e.preventDefault(); const f = new FormData(e.target), b = e.submitter, name = f.get('name').trim(), password = f.get('password'); if (b) b.disabled = true; try { await api('POST', 'users', { name, password, role: f.get('role') }); handOver(name, password); } catch (x) { say(x.message, true); if (b) b.disabled = false; } } },

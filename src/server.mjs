@@ -19,7 +19,7 @@ const HEADERS = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-const MAX_BODY = 256 * 1024;
+const MAX_BODY = 256 * 1024, LONGEST = 2 * 60 * 60 * 1000;
 
 async function bodyOf(req, most = MAX_BODY) {
   if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new Refused(415, 'bad-request', 'JSON is needed.');
@@ -31,10 +31,10 @@ async function bodyOf(req, most = MAX_BODY) {
 }
 
 /** Wrong passwords slow a caller down: after `most` in 15 minutes, that address has to wait. */
-function guard(most, now) {
+function guard(most, now, what = 'passwords or codes') {
   const seen = new Map(), WINDOW = 15 * 60 * 1000;
   return {
-    check(k) { const s = seen.get(k); if (s && s.at + WINDOW > now() && s.n >= most) throw new Refused(429, 'wait', 'Too many wrong passwords or codes. Wait 15 minutes and try again.'); },
+    check(k) { const s = seen.get(k); if (s && s.at + WINDOW > now() && s.n >= most) throw new Refused(429, 'wait', `Too many wrong ${what}. Wait 15 minutes and try again.`); },
     miss(k) {
       const s = seen.get(k);
       if (!s || s.at + WINDOW <= now()) seen.set(k, { at: now(), n: 1 }); else s.n++;
@@ -47,7 +47,7 @@ function guard(most, now) {
 }
 
 export function rightsServer(store, { tls, company = null, proxy = false, now = () => Date.now() } = {}) {
-  const byName = guard(5, now), byAddress = guard(30, now), byCode = guard(10, now);
+  const byName = guard(5, now), byAddress = guard(30, now), byCode = guard(10, now), byLink = guard(30, now, 'links');
   let checking = 0;
   /** Where a request comes from. Behind a proxy: the address that proxy saw and wrote last. One home or office has a whole IPv6 network, so only its first half counts. */
   const fromWhere = req => {
@@ -64,7 +64,7 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
   const alive = () => { if (Math.abs(now() - looked.at) >= 10_000) { let ok = false; try { ok = store.alive(); } catch (e) { console.error('[rights] the data folder cannot be written:', e.message); } looked = { at: now(), ok }; } if (!looked.ok) throw new Refused(503, 'server', 'The server cannot write its data.'); return { ok: true }; };
   const part = req => { const s = new URL(req.url, 'http://x').searchParams; return { before: s.has('before') ? Number(s.get('before')) : undefined, changes: s.get('changes') === '1' }; };
 
-  async function api(req, path) {
+  async function api(req, path, own) {
     const is = (method, re) => req.method === method && re.exec(path);
     if (is('GET', /^\/api\/about$/)) return { app: 'pdfbrick-rights', version: 1, signKey: store.signKey(), sso: company?.name ?? null };
     if (is('GET', /^\/api\/health$/)) return alive();
@@ -91,11 +91,16 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
     if (is('POST', /^\/api\/still$/)) return store.stillGood(await bodyOf(req));
     /* (a part whose callers carry a secret of its own kind, which is no session: everything under its address ends here, so
        such a secret reaches nothing below and a session nothing in here) */
-    const own = PARTS.find(p => p.keyed && path.startsWith(p.keyed.at));
-    if (own) {
-      const about = { store, part: store[own.name], secret: /^Bearer (\S{1,200})$/.exec(req.headers.authorization ?? '')?.[1] ?? '' }, by = own.keyed.who({ ...about, first: true }); let m;
-      for (const [method, re, work, { most } = {}] of own.keyed.routes) if ((m = is(method, re))) return await work({ store, part: about.part, me: by, m, query: new URL(req.url, 'http://x').searchParams, body: async () => { const b = await bodyOf(req, most); Object.assign(by, own.keyed.who(about)); return b; } }) ?? {};
+    const ours = PARTS.find(p => p.keyed && path.startsWith(p.keyed.at));
+    if (ours) {
+      const about = { store, part: store[ours.name], secret: /^Bearer (\S{1,200})$/.exec(req.headers.authorization ?? '')?.[1] ?? '' }, by = ours.keyed.who({ ...about, first: true }); let m;
+      for (const [method, re, work, { most } = {}] of ours.keyed.routes) if ((m = is(method, re))) return await work({ store, part: about.part, me: by, m, query: new URL(req.url, 'http://x').searchParams, body: async () => { const b = await bodyOf(req, most); Object.assign(by, ours.keyed.who(about)); return b; } }) ?? {};
       throw new Refused(404, 'not-found', 'There is nothing here.');
+    }
+    /* (a part's own secret instead of signing in, like a link to a file: wrong ones make the address wait) */
+    for (const p of PARTS) for (const [method, re, role, work, { most } = {}] of p.routes ?? []) if (role === 'link' && is(method, re)) {
+      const from = fromWhere(req);
+      return await work({ part: store[p.name], ...own, body: () => bodyOf(req, most), tries: { check: () => byLink.check(from), miss: () => byLink.miss(from) } }) ?? {};
     }
     const token = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization ?? '')?.[1], still = () => store.session(token), me = still();
     let m;
@@ -138,9 +143,9 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
     if ((m = is('GET', /^\/api\/docs\/([\w-]{36})\/log$/))) { author(me); return { log: store.log(me, m[1], part(req)) }; }
     if (is('GET', /^\/api\/log$/)) return { log: store.log(me, undefined, part(req)) };
     /* (what a part answers: its method, address, who may ask, and the work) */
-    for (const p of PARTS) for (const [method, re, role, work, { most } = {}] of p.routes ?? []) if ((m = is(method, re))) {
+    for (const p of PARTS) for (const [method, re, role, work, { most, raw } = {}] of p.routes ?? []) if ((m = is(method, re))) {
       if (role === 'admin') admin(me); else if (role === 'author') author(me); else if (role !== 'any') throw new Error(`Who may ask ${path}?`);
-      return await work({ store, server: { version: VERSION, https: !!tls || proxy }, part: store[p.name], me, m, query: new URL(req.url, 'http://x').searchParams, body: async () => { const b = await bodyOf(req, most); still(); return b; } }) ?? {};
+      return await work({ store, server: { version: VERSION, https: !!tls || proxy }, part: store[p.name], me, m, query: new URL(req.url, 'http://x').searchParams, body: async () => { const b = await bodyOf(req, most); still(); return b; }, ...(raw && { req, still, ...own }) }) ?? {};
     }
     throw new Refused(404, 'not-found', 'There is nothing here.');
   }
@@ -148,8 +153,16 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
   const answer = async (req, res) => {
     const path = (req.url ?? '/').split('?')[0];
     const send = (status, type, body, more = {}) => { res.writeHead(status, { ...HEADERS, ...(tls && { 'Strict-Transport-Security': 'max-age=31536000' }), ...more, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body) }); res.end(req.method === 'HEAD' ? undefined : body); };
+    /* (a request is all here within 20 seconds; only a part that moves whole files asks for more) */
+    let late = setTimeout(() => { if (!req.complete) req.destroy(); }, 20_000); res.once('close', () => clearTimeout(late));
+    const own = {
+      /** A file is on its way: it may take up to 2 hours, but not stand still for a minute. */
+      patient() { clearTimeout(late); late = setTimeout(() => req.destroy(), LONGEST); req.setTimeout(60_000); },
+      /** Begins an answer that is no JSON, with the usual headers; what comes back is written to by the part. */
+      begin(type, size, more = {}) { res.writeHead(200, { ...HEADERS, ...(tls && { 'Strict-Transport-Security': 'max-age=31536000' }), ...more, 'Content-Type': type, 'Content-Length': size }); return res; },
+    };
     try {
-      if (path.startsWith('/api/')) return send(200, 'application/json', JSON.stringify(await api(req, path)));
+      if (path.startsWith('/api/')) { const got = await api(req, path, own); return res.headersSent ? undefined : send(200, 'application/json', JSON.stringify(got)); }
       if (company && req.method === 'GET' && (path === '/sso/start' || path === '/sso/back')) {
         const query = new URL(req.url, 'http://x').searchParams, go = (location, cookie) => { res.writeHead(303, { ...HEADERS, Location: location, ...(cookie && { 'Set-Cookie': cookie }) }); res.end(); };
         try {
@@ -167,10 +180,15 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
       const known = e instanceof Refused;
       /* (what broke stays in the server's own log) */
       if (!known) console.error('[rights]', e);
-      if (!res.headersSent) { res.setHeader('Connection', 'close'); send(known ? e.status : 500, 'application/json', JSON.stringify({ code: known ? e.code : 'server', message: known ? e.message : 'The server had a problem.', ...(known && e.why && { why: e.why }), ...(known && e.about ? { about: e.about } : {}) })); }
+      /* (an answer cut off in the middle is ended, or the other side would wait for the rest) */
+      if (res.headersSent) return void res.destroy();
+      /* (a browser still sending a file hears a refusal only when somebody listens to the end, for a moment) */
+      if (!req.complete && !req.destroyed) await new Promise(done => { const t = setTimeout(done, 3000); for (const e of ['end', 'close', 'error']) req.once(e, () => { clearTimeout(t); done(); }); req.resume(); });
+      res.setHeader('Connection', 'close'); send(known ? e.status : 500, 'application/json', JSON.stringify({ code: known ? e.code : 'server', message: known ? e.message : 'The server had a problem.', ...(known && e.why && { why: e.why }), ...(known && e.about ? { about: e.about } : {}) }));
     }
   };
   const server = tls ? secure({ ...tls, minVersion: 'TLSv1.2' }, answer) : plain(answer);
-  server.requestTimeout = 20_000; server.headersTimeout = 10_000; server.maxConnections = 500;
+  store.started?.();
+  server.requestTimeout = LONGEST; server.headersTimeout = 10_000; server.maxConnections = 500;
   return server;
 }

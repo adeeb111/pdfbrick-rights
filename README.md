@@ -4,7 +4,7 @@ A small server you run yourself. It decides who may open a PDF protected with [P
 
 **Experimental.** Nobody outside the project has reviewed its security yet. Don't use it for anything you can't afford to lose or leak.
 
-The document never comes here. PDFBrick encrypts it on your computer. The server keeps its title, its key, the people who may open it and a history.
+PDFBrick encrypts the document on your computer, and it stays with you. The server keeps its title, its key, the people who may open it and a history. The document itself never comes here, unless you switch on [keeping locked files here](#keeping-the-locked-files-here-if-you-want).
 
 ## Start
 
@@ -61,6 +61,17 @@ It expects Node at `/usr/bin/node`. There is a `Dockerfile` too; keep `/data` in
 ## Reading without installing anything
 
 People can also open `/view` on the server's address, sign in and choose the file they were sent. It is opened in their browser and not sent to the server. There is no copying, printing or editing there.
+
+## Keeping the locked files here, if you want
+
+Off at first. An admin switches it on under Documents, **Keep files here**. Whoever shares a document can then put its locked file on this server, and the people who may open it find it under **Your documents** on `/view`, without waiting for a mail.
+
+- **What that costs:** the keys are on this server too. Whoever controls its computer could then open the files kept here. Without this, that person would still need the files.
+- Only files locked by PDFBrick are taken, each for its own document. A readable PDF is refused.
+- **Links:** on the document's page, **Make a link** gives an address to send. It ends on a day you choose and, if you like, after a number of uses. It gives the locked file; to open it a person still signs in.
+- The limits (100 MB for a file, 5 GB in all) are on the same page. 500 MB of the disk always stay free.
+- **A backup does not hold these files.** Copy the folder `files` in the data folder yourself. After a restore put it back into the data folder and start the server again. Without it everything else works: who may open what is unharmed, and the documents say that the file is not here any more.
+- A proxy in front must let files of that size through, and take its time: often there is a setting for the largest upload.
 
 ## Groups
 
@@ -137,10 +148,12 @@ Every change is tested against a real Keycloak. Entra ID has not been tried yet.
 **If this server is lost without a backup, no protected document can ever be opened again.** That includes yours.
 
 ```
-node rights.mjs backup FILE          one encrypted file with everything; the server may go on running
+node rights.mjs backup FILE          one encrypted file with the database and keys; the server may go on running
 node rights.mjs check-backup FILE    proves it can be restored, and changes nothing
 node rights.mjs restore FILE         into an empty data folder, here or on another computer
 ```
+
+The locked files kept on this server, if you switched that on, are not in it: copy the folder `files` too.
 
 Whoever has the file and its passphrase can open every document. Keep them in two different places.
 
@@ -159,7 +172,8 @@ Each backup is restored once to prove it works. When one fails, or the master ke
 1. Stop the server. Move what is left of the old data folder somewhere safe; do not delete it.
 2. `node rights.mjs restore FILE` with `RIGHTS_DATA` set to an empty folder, under the account the server runs as.
 3. Wait for "Restored ... documents". Every key has then been read back.
-4. Look through who may open what, then start the server and make a new backup.
+4. If you keep locked files here, put your copy of the folder `files` into the data folder.
+5. Look through who may open what, then start the server and make a new backup.
 
 **It was interrupted** (power cut, closed window)? The server refuses to start there and says so. Run the same command again: it clears what the unfinished restore left, and nothing else, and starts from the beginning. The backup file is never changed.
 
