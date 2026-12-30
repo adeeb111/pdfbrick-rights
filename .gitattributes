@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.pdf binary
 *.wasm binary
+vendor/mindbot/** -text
+vendor/appdoor/** -text

@@ -216,6 +216,11 @@ textarea { width: 100%; padding: 12px; font: inherit; color: inherit; border: 1p
 .slip b { display: block; margin-bottom: 6px; }
 .slip .word { font-family: ui-monospace, Consolas, monospace; }
 
+/* the terminal: long answers scroll in themselves */
+.term, .term input, .typed { font-family: ui-monospace, Consolas, monospace; }
+pre.term { max-height: 60vh; overflow: auto; font-size: 15px; line-height: 1.6; }
+.typed::before { content: "> "; color: var(--soft); }
+
 /* fields */
 .field { display: grid; gap: 6px; text-align: left; }
 .in { position: relative; display: flex; align-items: center; }
