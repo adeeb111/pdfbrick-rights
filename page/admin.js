@@ -144,7 +144,7 @@ const PAGES = {
     /* (being in charge and being able to read are two things: said apart, or one looks like the other) */
     const what = u => [el('div', { className: 'wide' }, row('person', `${u.name} is in charge`, `Decides who may open it. ${d.owner} ${manages ? 'still can too, as someone who manages' : 'no longer can'}`),
       row('check', 'Who was let in stays in', by(d.owner) ? `Also ${d.owner}, who can still read it` : 'By name or in a group'),
-      manages ? null : row('copy', `A collection of ${d.owner} stops counting for it`, 'Who could open it only that way no longer can'),
+      manages ? null : row('copy', `Collections of ${d.owner} no longer cover it`, 'Who could open it only that way no longer can'),
       by(u.name) ? null : row('read', `${u.name} is not let in by this`, 'To read it too, they let themselves in'))];
     return [head('Hand it over', { up: ['doc', id], about: d.title }), l.length ? el('section', { className: 'card' }, l.map(u => el('button', { type: 'button', className: 'line', onclick: act(async () => { if (!await sure('send', `Hand it to ${u.name}?`, '', 'Hand over', what(u))) return false; await api('POST', `docs/${id}/owner`, { name: u.name }); }, `${u.name} is in charge of it now.`, ['doc', id]) }, face(u.name), el('span', { className: 'grow' }, el('b', {}, u.name), el('small', {}, ROLE[u.role][2])), ico('forward')))) : empty('people', 'Nobody to hand it to', 'It needs someone who shares or manages.'),
       el('section', { className: 'card' }, line('out', `Is ${d.owner} leaving?`, 'Hand over everything at once', ['leaving']))];
