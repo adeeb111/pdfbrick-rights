@@ -2,15 +2,18 @@
    another website cannot use it; no page of another site may read an answer either (no CORS headers are sent). */
 import { createServer as plain } from 'node:http';
 import { createServer as secure } from 'node:https';
-import { readFileSync } from 'node:fs';
-import { Refused } from './store.mjs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { PARTS, Refused } from './store.mjs';
 
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', wasm: 'application/wasm' };
-const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ['/sso', 'sso.html'], ...['sso.js', 'admin.js', 'said.js', 'code.js', 'qr.js', 'ui.js', 'how.js', 'logo.svg', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm'].map(f => [`/${f}`, f])]
+/* (the screens of the parts, and the list of them the admin page loads) */
+const PAGE_PARTS = readdirSync(new URL('../page/parts/', import.meta.url)).filter(f => f.endsWith('.js')).sort().map(f => `parts/${f}`);
+const PAGE = Object.fromEntries([['/', 'index.html'], ['/view', 'view.html'], ['/sso', 'sso.html'], ...['sso.js', 'admin.js', 'said.js', 'code.js', 'qr.js', 'ui.js', 'how.js', 'logo.svg', 'admin.css', 'view.js', 'view.css', 'sealed.js', 'pdfium/index.browser.js', 'pdfium/pdfium.wasm', ...PAGE_PARTS].map(f => [`/${f}`, f])]
   .map(([path, file]) => [path, { type: TYPES[file.split('.').pop()], body: readFileSync(new URL(`../page/${file}`, import.meta.url)),
     /* (the reader needs WebAssembly, and its engine is large and changes only with the server's version) */
     ...(path === '/view' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } : {}),
     ...(file.startsWith('pdfium/') ? { 'Cache-Control': 'private, max-age=86400' } : {}) }]));
+PAGE['/parts.js'] = { type: TYPES.js, body: Buffer.from(`${PAGE_PARTS.map((f, i) => `import p${i} from '/${f}';`).join('\n')}\nexport default [${PAGE_PARTS.map((f, i) => `p${i}`).join(', ')}];\n`) };
 const HEADERS = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -18,10 +21,10 @@ const HEADERS = {
 export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const MAX_BODY = 256 * 1024;
 
-async function bodyOf(req) {
+async function bodyOf(req, most = MAX_BODY) {
   if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new Refused(415, 'bad-request', 'JSON is needed.');
   const parts = []; let n = 0;
-  for await (const c of req) { n += c.length; if (n > MAX_BODY) throw new Refused(413, 'too-big', 'That is too much at once.'); parts.push(c); }
+  for await (const c of req) { n += c.length; if (n > most) throw new Refused(413, 'too-big', 'That is too much at once.'); parts.push(c); }
   let v; try { v = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { throw new Refused(400, 'bad-request', 'That is not JSON.'); }
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Refused(400, 'bad-request', 'That is not what this needs.');
   return v;
@@ -126,6 +129,11 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
     if (is('GET', /^\/api\/status$/)) { admin(me); return { ...store.status(), version: VERSION }; }
     if ((m = is('GET', /^\/api\/docs\/([\w-]{36})\/log$/))) { author(me); return { log: store.log(me, m[1], part(req)) }; }
     if (is('GET', /^\/api\/log$/)) return { log: store.log(me, undefined, part(req)) };
+    /* (what a part answers: its method, address, who may ask, and the work) */
+    for (const p of PARTS) for (const [method, re, role, work, { most } = {}] of p.routes ?? []) if ((m = is(method, re))) {
+      if (role === 'admin') admin(me); else if (role === 'author') author(me); else if (role !== 'any') throw new Error(`Who may ask ${path}?`);
+      return await work({ store, part: store[p.name], me, m, query: new URL(req.url, 'http://x').searchParams, body: async () => { const b = await bodyOf(req, most); still(); return b; } }) ?? {};
+    }
     throw new Refused(404, 'not-found', 'There is nothing here.');
   }
 
@@ -151,7 +159,7 @@ export function rightsServer(store, { tls, company = null, proxy = false, now = 
       const known = e instanceof Refused;
       /* (what broke stays in the server's own log) */
       if (!known) console.error('[rights]', e);
-      if (!res.headersSent) { res.setHeader('Connection', 'close'); send(known ? e.status : 500, 'application/json', JSON.stringify({ code: known ? e.code : 'server', message: known ? e.message : 'The server had a problem.', ...(known && e.about ? { about: e.about } : {}) })); }
+      if (!res.headersSent) { res.setHeader('Connection', 'close'); send(known ? e.status : 500, 'application/json', JSON.stringify({ code: known ? e.code : 'server', message: known ? e.message : 'The server had a problem.', ...(known && e.why && { why: e.why }), ...(known && e.about ? { about: e.about } : {}) })); }
     }
   };
   const server = tls ? secure({ ...tls, minVersion: 'TLSv1.2' }, answer) : plain(answer);

@@ -3,6 +3,7 @@
 import { saidInAddress } from '/said.js';
 import { signInForm } from '/code.js';
 import { copied, how, maker, onlyHere } from '/how.js';
+import PARTS from '/parts.js';
 import { qrPicture } from '/qr.js';
 import { $, btn, el, empty, face, faces, field, go, howToRead, ico, say, steps, sure, tag, tiles } from '/ui.js';
 
@@ -68,18 +69,20 @@ const docRow = d => link(['doc', d.id], 'line', ico(d.revoked ? 'lock' : 'doc'),
 const hereOnly = () => el('section', { className: 'card' }, line('computer', 'For now, this works on this computer only', 'Files you protect now will never open on another one. See how to run it for others', ['how']));
 const howTo = () => steps([['doc', 'Open the PDF', 'In PDFBrick on a computer'], ['people', 'Protect, For people', 'Choose who may open it'], ['send', 'Send the file', 'By mail, chat or a USB stick']]);
 
+/* ---- the parts: each file in parts/ is given what the screens share, and says what it adds (src/parts/README.md) */
+const cards = async (kind, ...about) => (await Promise.all(parts.map(p => p[kind]?.(...about)))).flat().filter(Boolean);
 const PAGES = {
   async home() {
     const big = (parts, icon, title, text) => el('a', { className: 'door', href: typeof parts === 'string' ? parts : to(...parts) }, el('span', { className: 'big' }, ico(icon)), el('b', {}, title), el('small', {}, text));
     const s = me.role === 'admin' ? await api('GET', 'status') : null;
-    const docs = may('author') ? (await api('GET', 'docs')).docs : [];
+    const docs = may('author') ? (await api('GET', 'docs')).docs : [], more = await cards('homeCards');
     /* (a new server: what is still to do, until it is done) */
     const todo = s ? [[s.accounts > 1, 'people', 'Add your people', 'Everyone who will read or share', ['add']], [s.documents > 0, 'doc', 'Protect a first PDF', 'It takes a minute in PDFBrick', ['share']], [!!s.lastBackup && !s.backupOldKeys, 'save', 'Make a backup', 'Without one, a broken server loses everything', ['backup']]] : [], did = todo.filter(x => x[0]).length;
     return [head(`Hello, ${me.name}`),
       s && did < todo.length ? el('section', { className: 'card' }, el('div', { className: 'row' }, el('h2', { className: 'grow' }, 'Getting started'), el('span', { className: 'soft' }, `${did} of ${todo.length}`)), el('progress', { max: todo.length, value: did, 'aria-label': `${did} of ${todo.length} done` }),
         ...todo.map(([ok, icon, title, text, target]) => ok ? el('div', { className: 'line done' }, ico('check'), el('span', { className: 'grow' }, el('b', {}, title))) : line(icon, title, text, target))) : null,
       s?.backupProblem ? el('section', { className: 'card warned' }, line('warn', 'The last backup failed', s.backupProblem, ['backup'])) : s?.backupOldKeys ? el('section', { className: 'card warned' }, line('warn', 'Backup has the old key', 'The main key was changed after it. Make a new one.', ['backup'])) : s?.lastBackup && Date.now() - s.lastBackup > 7 * 86_400_000 ? el('section', { className: 'card warned' }, line('warn', 'The last backup is old', `It was made on ${day(s.lastBackup)}`, ['backup'])) : null,
-      el('div', { className: 'doors' }, big('/view', 'read', 'Read a document', 'Open a file you were sent'), may('author') ? big(['share'], 'send', 'Share a PDF', 'Choose who may open it') : null, may('admin') ? big(['add'], 'plus', 'Add a person', 'So they can read or share') : null, big(['how'], 'help', 'How it works', 'In pictures')),
+      ...more, el('div', { className: 'doors' }, big('/view', 'read', 'Read a document', 'Open a file you were sent'), may('author') ? big(['share'], 'send', 'Share a PDF', 'Choose who may open it') : null, may('admin') ? big(['add'], 'plus', 'Add a person', 'So they can read or share') : null, ...parts.flatMap(p => p.doors ?? []).filter(d => may(d[4])).map(d => big(...d)), big(['how'], 'help', 'How it works', 'In pictures')),
       may('author') ? null : howToRead(),
       docs.length ? el('section', { className: 'card' }, el('div', { className: 'row' }, el('h2', { className: 'grow' }, 'Newest documents'), link(['docs'], 'more', 'All')), ...docs.slice(0, 4).map(docRow)) : null];
   },
@@ -93,7 +96,7 @@ const PAGES = {
     const { docs, more } = await someDocs(), action = link(['share'], 'button go', ico('plus'), el('span', {}, 'Share a PDF'));
     if (!docs.length && !find) return [head('Documents', { action }), empty('doc', 'No documents yet', 'Three steps to the first one:', howTo())];
     const search = more || find || shown > 1 || docs.length > 8 ? el('form', { className: 'row', role: 'search', onsubmit: async e => { e.preventDefault(); find = new FormData(e.target).get('find').trim(); shown = 1; await show(); } }, el('span', { className: 'in grow' }, ico('search'), el('input', { name: 'find', type: 'search', value: find, placeholder: 'Find a title', 'aria-label': 'Find a title' })), el('button', {}, 'Find')) : null;
-    return [head('Documents', { action }), search, docs.length ? el('section', { className: 'card' }, docs.map(docRow)) : empty('search', 'Nothing found', 'No document has this in its title.', btn('close', 'Show all', () => { find = ''; show(); })), more ? btn('clock', 'Older documents', async e => { e.currentTarget.disabled = true; shown++; await show(); }) : null];
+    return [head('Documents', { action }), search, docs.length ? el('section', { className: 'card' }, docs.map(docRow)) : empty('search', 'Nothing found', 'No document has this in its title.', btn('close', 'Show all', () => { find = ''; show(); })), more ? btn('clock', 'Older documents', async e => { e.currentTarget.disabled = true; shown++; await show(); }) : null, ...await cards('docsCards')];
   },
   async doc(id) {
     const d = await oneDoc(id), on = d.people.filter(p => !p.revoked), off = d.people.filter(p => p.revoked);
@@ -107,7 +110,7 @@ const PAGES = {
       el('section', { className: 'card' },
         toggle('lock', 'Closed to everyone', 'Shuts it at once, also for people above', !!d.revoked, async v => { if (v && !await sure('lock', 'Close it to everyone?', 'Nobody can open it until you switch this off.', 'Close it')) return; await api('PATCH', `docs/${d.id}`, { revoked: v }); say(v ? 'Closed to everyone.' : 'Open again.'); }),
         toggle('name', 'Name across the pages', 'Each reader sees their own name on it', d.watermark, async v => { await api('PATCH', `docs/${d.id}`, { watermark: v }); say(v ? 'Each reader sees their own name.' : 'No name on the pages.'); }),
-        line('clock', 'What happened', 'Who opened it and when', ['past', d.id]), me.role === 'admin' ? line('send', 'Hand it over', `To someone else than ${d.owner}`, ['hand', d.id]) : null)];
+        line('clock', 'What happened', 'Who opened it and when', ['past', d.id]), me.role === 'admin' ? line('send', 'Hand it over', `To someone else than ${d.owner}`, ['hand', d.id]) : null), ...await cards('docCards', d)];
   },
   async hand(id) {
     const d = await oneDoc(id), l = (await api('GET', 'users')).users.filter(u => u.active && u.role !== 'reader' && u.name !== d.owner);
@@ -150,7 +153,7 @@ const PAGES = {
     const { users } = await api('GET', 'users'), box = el('section', { className: 'card' }), draw = (w = '') => box.replaceChildren(...users.filter(u => u.name.toLowerCase().includes(w)).map(u => link(['person', u.id], `line${u.active ? '' : ' faint'}`, face(u.name), el('span', { className: 'grow' }, el('b', {}, u.name, u.name === me.name ? ' (you)' : ''), el('small', {}, u.active ? ROLE[u.role][2] : 'Account is off')), u.second ? tag('phone', 'Phone code') : u.company ? tag('company', 'Company') : null, ico('forward'))));
     draw(); const s = await api('GET', 'status');
     return [head('People', { action: link(['add'], 'button go', ico('plus'), el('span', {}, 'Add a person')) }), users.length > 8 ? el('span', { className: 'in' }, ico('search'), el('input', { type: 'search', placeholder: 'Find a name', 'aria-label': 'Find a name', oninput: e => draw(e.target.value.trim().toLowerCase()) })) : null, box,
-      el('section', { className: `card${s.backupProblem || s.backupOldKeys || !s.lastBackup ? ' warned' : ''}` }, line(s.backupProblem || s.backupOldKeys || !s.lastBackup ? 'warn' : 'save', 'Backup', s.backupProblem ? 'The last one failed' : s.backupOldKeys ? 'Made before the main key was changed' : s.lastBackup ? `Last one ${day(s.lastBackup)}` : 'None yet', ['backup']))];
+      el('section', { className: `card${s.backupProblem || s.backupOldKeys || !s.lastBackup ? ' warned' : ''}` }, line(s.backupProblem || s.backupOldKeys || !s.lastBackup ? 'warn' : 'save', 'Backup', s.backupProblem ? 'The last one failed' : s.backupOldKeys ? 'Made before the main key was changed' : s.lastBackup ? `Last one ${day(s.lastBackup)}` : 'None yet', ['backup'])), ...await cards('peopleCards')];
   },
   async backup() {
     const s = await api('GET', 'status');
@@ -172,7 +175,7 @@ const PAGES = {
         company && !u.company ? line('company', 'Company sign-in', 'Make a link that joins the two', () => joinLink(u)) : null,
         u.second && !own ? line('phone', 'Phone lost', 'Take the phone code off', act(async () => { if (!await sure('phone', `Take ${u.name}'s phone code off?`, `Only when you are sure it is ${u.name} who asks.`, 'Take off')) return false; await api('PATCH', `users/${id}`, { second: false }); }, `${u.name} can set up a new phone now.`)) : null,
         line('computer', 'Devices', 'Shut out one that was lost', ['devices', id])),
-      el('section', { className: 'card' }, toggle('power', 'Account is on', 'Off signs them out and keeps them out', !!u.active, async v => { if (!v && !await sure('power', `Turn ${u.name} off?`, 'They are signed out and cannot sign in.', 'Turn off')) return; await api('PATCH', `users/${id}`, { active: v }); say(v ? `${u.name} can sign in again.` : `${u.name} is out.`); }))];
+      el('section', { className: 'card' }, toggle('power', 'Account is on', 'Off signs them out and keeps them out', !!u.active, async v => { if (!v && !await sure('power', `Turn ${u.name} off?`, 'They are signed out and cannot sign in.', 'Turn off')) return; await api('PATCH', `users/${id}`, { active: v }); say(v ? `${u.name} can sign in again.` : `${u.name} is out.`); })), ...await cards('personCards', u)];
   },
   async password(id) {
     const u = (await api('GET', 'users')).users.find(x => x.id === id); if (!u) throw new Error('This account is not here any more.');
@@ -197,7 +200,7 @@ const PAGES = {
     return [head(g.name, { up: ['groups'], face: face(g.name, true), about: count(g.members.length, 'person', 'people') }),
       g.members.length ? el('section', { className: 'card' }, g.members.map(n => el('div', { className: 'line who' }, face(n), el('b', { className: 'grow' }, n), btn('close', 'Take out', put(n, false))))) : null,
       el('section', { className: 'card' }, el('h2', {}, 'Put someone in'), rest.length > 24 ? el('span', { className: 'in' }, ico('search'), el('input', { type: 'search', placeholder: 'Find a name', 'aria-label': 'Find a name', oninput: e => draw(e.target.value.trim().toLowerCase()) })) : null, rest.length ? picks : el('p', { className: 'soft' }, 'Everyone is in it.')),
-      el('section', { className: 'card' }, line('trash', 'Remove this group', 'Its people stay', act(async () => { if (!await sure('trash', `Remove ${g.name}?`, 'People who can open something only through it no longer can.', 'Remove')) return false; await api('DELETE', `groups/${id}`); }, 'Group removed.', ['groups'])))];
+      el('section', { className: 'card' }, line('trash', 'Remove this group', 'Its people stay', act(async () => { if (!await sure('trash', `Remove ${g.name}?`, 'People who can open something only through it no longer can.', 'Remove')) return false; await api('DELETE', `groups/${id}`); }, 'Group removed.', ['groups']))), ...await cards('groupCards', g)];
   },
 
   /* ---- one's own account */
@@ -252,6 +255,9 @@ async function past(path, changes = false) {
   list.append(...(log.length ? entries(log) : [empty('clock', 'Nothing yet')])); box.append(el('div', { className: 'halves', role: 'group', 'aria-label': 'What to show' }, half('Everything', false), half('Only changes', true)), list, more); return box;
 }
 
+const parts = PARTS.map(make => make({ api, act, head, line, link, toggle, show, move, to, me: () => me, may, day, clock, count, endOf, oneDoc, docRow, past, copyAddress: copied, RIGHTS, NAMES, OFFLINE }));
+for (const p of parts) { Object.assign(PAGES, p.pages); Object.assign(UNDER, p.under); Object.assign(DID, p.did); }
+
 /* ---- drawing a screen */
 let drawn = '';
 async function show(quiet = false) {
@@ -266,7 +272,7 @@ async function show(quiet = false) {
 async function start() {
   me = await api('GET', 'me'); $('header').hidden = !!me.setUp;
   $('#help').replaceChildren(ico('help'), el('span', {}, 'How it works'));
-  $('nav').replaceChildren(...NAV.filter(n => may(n[3])).map(([page, icon, text]) => { const a = link([page], '', ico(icon), el('span', {}, text)); a.dataset.page = page; return a; }));
+  $('nav').replaceChildren(...[...NAV, ...parts.flatMap(p => p.nav ?? [])].filter(n => may(n[3])).map(([page, icon, text]) => { const a = link([page], '', ico(icon), el('span', {}, text)); a.dataset.page = page; return a; }));
   $('#me').replaceChildren(face(me.name), el('span', {}, me.name)); $('#me').setAttribute('aria-label', `Your account, ${me.name}`);
   await show();
 }

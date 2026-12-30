@@ -2,7 +2,7 @@
    Document keys are stored encrypted with the master key, which is in a file of its own (keys.mjs). */
 import { DatabaseSync } from 'node:sqlite';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { address, base32, newSecret, paperCodes, paperForm, stepOf } from './codes.mjs';
@@ -25,12 +25,14 @@ export const RECHECK = 300;
 /** Documents in one answer: a list of thousands would keep everyone else waiting. */
 export const DOCS_AT_ONCE = 50;
 /** The form of the database. An older server must not write into one that a newer server has changed. */
-const FORM = 2;
+const FORM = 3;
 
 /** A refusal with words for the person and a code for the app. */
 export class Refused extends Error {
-  constructor(status, code, message, about) { super(message); this.status = status; this.code = code; this.about = about; }
+  constructor(status, code, message, about, why) { super(message); this.status = status; this.code = code; this.about = about; this.why = why; }
 }
+/** What the server can do beyond the core, each in a file of its own under parts/ (parts/README.md says how). */
+export const PARTS = await Promise.all(readdirSync(new URL('parts/', import.meta.url)).filter(f => f.endsWith('.mjs')).sort().map(async f => ({ name: f.slice(0, -4), ...(await import(new URL(`parts/${f}`, import.meta.url))).default })));
 const bad = message => new Refused(400, 'bad-request', message);
 const sha = s => createHash('sha256').update(s).digest('hex');
 
@@ -92,6 +94,7 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
   db.exec('CREATE INDEX IF NOT EXISTS users_fold ON users (fold); CREATE TABLE IF NOT EXISTS joins (code TEXT PRIMARY KEY, user TEXT NOT NULL UNIQUE REFERENCES users(id), expires INTEGER NOT NULL)');
   db.exec(`CREATE INDEX IF NOT EXISTS docs_new ON docs (created DESC, id DESC); CREATE INDEX IF NOT EXISTS docs_owner ON docs (owner, created DESC, id DESC); CREATE INDEX IF NOT EXISTS log_doc ON log (doc, id);
     CREATE INDEX IF NOT EXISTS members_user ON members (user); CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user); PRAGMA user_version = ${FORM}`);
+  for (const p of PARTS) if (p.tables) db.exec(p.tables);
   const meta = name => q('SELECT value FROM meta WHERE name = ?').get(name)?.value;
   const setMeta = (name, value) => { q('INSERT INTO meta (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value').run(name, String(value)); };
   q("INSERT OR IGNORE INTO meta (name, value) VALUES ('keys', ?)").run(keys.id);
@@ -99,6 +102,7 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
   const current = () => { const id = meta('keys'); if (keys.id !== id) keys = keysNamed(dir, id); return keys; };
   try { current(); } catch (e) { db.close(); throw e; }
 
+  const parts = [];
   const seal = (docId, key, by = current()) => {
     const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', Buffer.from(by.master, 'base64'), iv).setAAD(Buffer.from(docId));
     const out = Buffer.concat([c.update(key), c.final()]);
@@ -155,13 +159,14 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     .map(g => ({ name: g.name, active: !!g.active, rights: g.rights ? g.rights.split(' ') : [], until: g.until, offline: g.offline, revoked: g.revoked }))
     .concat(q('SELECT s.name, g.rights, g.until, g.offline, g.revoked, (SELECT count(*) FROM members m WHERE m.grp = s.id) AS members FROM group_grants g JOIN groups s ON s.id = g.grp WHERE g.doc = ? ORDER BY s.name').all(doc)
       .map(g => ({ group: true, name: g.name, members: g.members, active: true, rights: g.rights ? g.rights.split(' ') : [], until: g.until, offline: g.offline, revoked: g.revoked })));
+  const least = (...ends) => { const all = ends.filter(e => e !== null); return all.length ? Math.min(...all) : null; };
   /** What a person has on a document. Access given to them by name comes before their groups', and so does access taken
    *  away from them. From several groups: every permission of any of them, until the first of them ends (the next check
    *  works it out again), with the shortest time offline. */
   const accessOf = (doc, user, at) => {
     const own = q('SELECT rights, until, offline, revoked FROM grants WHERE doc = ? AND user = ?').get(doc, user);
     if (own) return own;
-    const all = q('SELECT g.rights, g.until, g.offline, g.revoked FROM group_grants g JOIN members m ON m.grp = g.grp WHERE g.doc = ? AND m.user = ?').all(doc, user), on = all.filter(g => !g.revoked && (g.until === null || g.until > at));
+    const all = [...q('SELECT g.rights, g.until, g.offline, g.revoked FROM group_grants g JOIN members m ON m.grp = g.grp WHERE g.doc = ? AND m.user = ?').all(doc, user), ...parts.flatMap(p => p.grants?.({ doc, user, at }) ?? [])], on = all.filter(g => !g.revoked && (g.until === null || g.until > at));
     if (!on.length) return all.find(g => !g.revoked) ?? all[0];
     const ends = on.map(g => g.until).filter(u => u !== null);
     return { rights: RIGHTS.filter(r => on.some(g => g.rights.split(' ').includes(r))).join(' '), until: ends.length ? Math.min(...ends) : null, offline: Math.min(...on.map(g => g.offline)), revoked: null };
@@ -184,17 +189,30 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     q('INSERT INTO devices (id, user, label, first, last) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user, id) DO UPDATE SET last = excluded.last, label = excluded.label').run(id, me.id, label || 'Computer', now(), now());
     return q('SELECT * FROM devices WHERE user = ? AND id = ?').get(me.id, id);
   };
-  /** The one place that decides whether a person may open a document: the licence, or a refusal. */
-  const licence = (me, id, device) => {
-    const d = q('SELECT * FROM docs WHERE id = ?').get(String(id)), g = d && accessOf(d.id, me.id, now());
-    const no = (code, message) => { log(me.name, 'refused', d?.id ?? null, code); throw new Refused(403, code, message); };
-    const on = seen(me, device), at = now();
+  /** The one place that decides whether a person may open a document, asked for opening, for checking, for licences kept
+   *  offline and for every report: `{ g }` with what they may do, or `{ no: [code, words, why] }`. A part may refuse or allow
+   *  less, never more. `code` is one that every PDFBrick knows; `why` tells newer ones more. */
+  const decide = (d, user, at) => {
+    let g = d && accessOf(d.id, user, at);
     /* (a document that is not there and one not shared with this person read the same) */
-    if (!g) no('no-access', 'You have no access to this document.');
-    if (d.revoked || g.revoked) no('revoked', 'Access to this document was taken away.');
-    if (g.until !== null && g.until <= at) no('expired', 'Your access to this document has ended.');
+    if (!g) return { no: ['no-access', 'You have no access to this document.'] };
+    if (d.revoked || g.revoked) return { no: ['revoked', 'Access to this document was taken away.'] };
+    for (const p of parts) {
+      const r = p.gate?.({ d, user, g, at }); if (r?.no) return r;
+      if (r?.g) g = { ...g, rights: RIGHTS.filter(x => g.rights.split(' ').includes(x) && (r.g.rights ?? g.rights).split(' ').includes(x)).join(' '), until: least(g.until, r.g.until ?? null), offline: Math.min(g.offline, r.g.offline ?? g.offline) };
+    }
+    if (g.until !== null && g.until <= at) return { no: ['expired', 'Your access to this document has ended.'] };
+    return { g };
+  };
+  const licence = (me, id, device, opening = false) => {
+    const d = q('SELECT * FROM docs WHERE id = ?').get(String(id));
+    const no = (code, message, why) => { log(me.name, 'refused', d?.id ?? null, why ?? code); throw new Refused(403, code, message, undefined, why); };
+    const on = seen(me, device), at = now(); let r = decide(d, me.id, at);
+    if (r.no) no(...r.no);
     if (on.off) no('device-off', 'This device was shut out. Ask the person who manages the server.');
-    const last = at + g.offline * 3_600_000;
+    /* (what counts openings does so here, once everything else has said yes; it may still refuse) */
+    if (opening) { r = together(() => { for (const p of parts) { const x = p.opening?.({ d, me, g: r.g, at, device: on }); if (x?.no) return x; } return decide(d, me.id, at); }); if (r.no) no(...r.no); }
+    const g = r.g, last = at + g.offline * 3_600_000;
     return { d, on, licence: { v: 1, doc: d.id, title: d.title, user: me.id, name: me.name, device: on.id, rights: g.rights ? g.rights.split(' ') : [], issued: at, until: g.until, offlineUntil: g.offline ? Math.min(last, g.until ?? last) : null, recheck: RECHECK, watermark: !!d.watermark } };
   };
 
@@ -219,7 +237,12 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     return { token, expires, name: u.name, role: u.role, ...(mustSet(u) && { setUp: true }) };
   };
 
+  /* ---- the parts, each with what it needs of the core and nothing it could go around */
+  const core = { q, now, log, together, person, again, groupOf, managed, cleanName, folded, people, setGrant, checkRights, checkUntil, checkOffline, decide, meta, setMeta, seal, unseal, bad, Refused, RIGHTS };
+  parts.push(...PARTS.map(p => ({ name: p.name, ...p.make?.(core) })));
+
   return {
+    ...Object.fromEntries(parts.map(p => [p.name, p.can ?? {}])),
     close: () => db.close(),
     /** `still`: asked after the password was worked out, which takes a moment: whether the one who asks still may. */
     async addUser(by, { name, password, role }, still = () => {}) {
@@ -419,7 +442,7 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
     },
     /** The one place a document's key leaves the server. */
     openDoc(me, id, device) {
-      const { d, on, licence: l } = licence(me, id, device);
+      const { d, on, licence: l } = licence(me, id, device, true);
       log(me.name, 'opened', d.id, `on ${on.label}${l.offlineUntil ? ', may be read offline' : ''}`);
       return { key: unseal(d.id, d.key).toString('base64'), ...signed(current(), l) };
     },
@@ -432,14 +455,12 @@ export function openStore(dir, now = () => Date.now(), { make = true, second = '
       let l = null;
       try { if (typeof text === 'string' && text.length < 10_000 && isSigned(current(), text, signature)) l = JSON.parse(text); } catch { /* not one of ours */ }
       if (!l) throw bad('This is not a licence of this server.');
-      const u = again(l.user), d = q('SELECT revoked, watermark FROM docs WHERE id = ?').get(l.doc), g = d && u && accessOf(l.doc, u.id, now()), on = u && q('SELECT off FROM devices WHERE user = ? AND id = ?').get(u.id, l.device);
-      const no = (code, message) => { throw new Refused(403, code, message); };
+      const u = again(l.user), d = q('SELECT * FROM docs WHERE id = ?').get(l.doc), on = u && q('SELECT off FROM devices WHERE user = ? AND id = ?').get(u.id, l.device);
+      const no = (code, message, why) => { throw new Refused(403, code, message, undefined, why); };
       if (!u?.active) no('account-off', 'Your account is turned off.');
-      if (!g) no('no-access', 'You have no access to this document.');
-      if (d.revoked || g.revoked) no('revoked', 'Access to this document was taken away.');
-      if (g.until !== null && g.until <= now()) no('expired', 'Your access to this document has ended.');
+      const { g, no: why } = decide(d, u.id, now()); if (why) no(...why);
       if (on?.off) no('device-off', 'This device was shut out. Ask the person who manages the server.');
-      const least = (...ends) => { const all = ends.filter(e => e !== null); return all.length ? Math.min(...all) : null; }, until = least(l.until, g.until);
+      const until = least(l.until, g.until);
       const less = { ...l, rights: l.rights.filter(r => g.rights.split(' ').includes(r)), until, offlineUntil: l.offlineUntil === null || !g.offline ? null : least(l.offlineUntil, l.issued + g.offline * 3_600_000, until), watermark: l.watermark || !!d.watermark };
       const same = less.rights.length === l.rights.length && ['until', 'offlineUntil', 'watermark'].every(k => less[k] === l[k]);
       return same ? {} : signed(current(), less);
