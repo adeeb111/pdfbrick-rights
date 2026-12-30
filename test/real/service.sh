@@ -10,7 +10,7 @@ sudo install -d -o pdfbrick-rights -g pdfbrick-rights -m 700 /var/lib/pdfbrick-r
 sudo install -d -g pdfbrick-rights -m 750 /etc/pdfbrick-rights
 echo 'a long test passphrase' | sudo tee /etc/pdfbrick-rights/passphrase > /dev/null
 printf 'RIGHTS_BACKUP_DIR=/var/backups/pdfbrick-rights\nRIGHTS_BACKUP_PASSFILE=/etc/pdfbrick-rights/passphrase\n' | sudo tee /etc/pdfbrick-rights/settings > /dev/null
-sudo chgrp pdfbrick-rights /etc/pdfbrick-rights/*; sudo chmod 640 /etc/pdfbrick-rights/*
+sudo sh -c 'chgrp pdfbrick-rights /etc/pdfbrick-rights/* && chmod 640 /etc/pdfbrick-rights/*'
 sudo cp deploy/pdfbrick-rights.service /etc/systemd/system/
 systemd-analyze verify /etc/systemd/system/pdfbrick-rights.service
 echo 'test-only-password' | sudo -u pdfbrick-rights env RIGHTS_DATA=/var/lib/pdfbrick-rights /usr/bin/node /opt/pdfbrick-rights/rights.mjs add-admin Root

@@ -28,9 +28,33 @@ For other computers it needs https. Either give it a certificate or put it behin
 | `RIGHTS_CERT`, `RIGHTS_KEY` | Certificate and its key (PEM files) | http, on this computer only |
 | `RIGHTS_BEHIND_PROXY=1` | A proxy in front does https | |
 
+A renewed certificate is taken up within a minute, without a restart.
+
 30 wrong passwords in 15 minutes from one address make that address wait. Behind a proxy, let the proxy set `X-Forwarded-For` to the address it sees (most do); without it everyone counts as one address.
 
-The server uses about 70 MB of memory on a PC, so a small computer such as a Raspberry Pi 5 or an old laptop should do (not yet tried on one).
+The server uses about 70 MB of memory on a PC, so a small computer or an old laptop should do. The tests run on 64-bit ARM Linux too; a Raspberry Pi itself has not been tried yet.
+
+## Running it for real
+
+On Linux, as a service that starts with the computer and starts again if it stops:
+
+```
+sudo useradd --system --home-dir /var/lib/pdfbrick-rights --shell /usr/sbin/nologin pdfbrick-rights
+sudo mkdir -p /opt/pdfbrick-rights && sudo cp -r package.json rights.mjs src page /opt/pdfbrick-rights/
+sudo install -d -o pdfbrick-rights -g pdfbrick-rights -m 700 /var/lib/pdfbrick-rights /var/backups/pdfbrick-rights
+sudo install -d -g pdfbrick-rights -m 750 /etc/pdfbrick-rights
+sudo nano /etc/pdfbrick-rights/settings          # one setting on each line: RIGHTS_BEHIND_PROXY=1
+sudo chgrp pdfbrick-rights /etc/pdfbrick-rights/settings && sudo chmod 640 /etc/pdfbrick-rights/settings
+sudo cp deploy/pdfbrick-rights.service /etc/systemd/system/
+sudo -u pdfbrick-rights env RIGHTS_DATA=/var/lib/pdfbrick-rights node /opt/pdfbrick-rights/rights.mjs add-admin NAME
+sudo systemctl enable --now pdfbrick-rights
+```
+
+It expects Node at `/usr/bin/node`. There is a `Dockerfile` too; keep `/data` in a volume, or everything is lost with the container.
+
+**Is it well?** `/api/health` answers 200, or 503 when the server cannot write its data. Point your monitor at it.
+
+**A newer version:** make a backup, stop the server, replace `rights.mjs`, `src`, `page` and `package.json`, start it. The data is brought up to date by itself. An older version then refuses to start on it; to go back, restore the backup into an empty folder.
 
 ## Reading without installing anything
 
@@ -56,7 +80,7 @@ On a first visit a person gets a reader account, which can open nothing until so
 
 Someone removed at the company stays signed in here for up to 12 hours: turn their account off here too.
 
-Tested against a stand-in provider only so far, not yet against a real Entra ID or Keycloak.
+Every change is tested against a real Keycloak. Entra ID has not been tried yet.
 
 ## Backups: do this first
 
@@ -69,6 +93,16 @@ node rights.mjs restore FILE         into an empty data folder, here or on anoth
 ```
 
 Whoever has the file and its passphrase can open every document. Keep them in two different places.
+
+**Every day by itself:**
+
+| Setting | What it is |
+| --- | --- |
+| `RIGHTS_BACKUP_DIR` | An existing folder, best on another disk or computer |
+| `RIGHTS_BACKUP_PASSFILE` | A file with the passphrase, not in that folder |
+| `RIGHTS_BACKUP_KEEP` | How many are kept (14) |
+
+Each backup is restored once to prove it works. When one fails, the People page says why. Write the passphrase down somewhere else as well: if this computer is lost, the file with it is lost too.
 
 A restored server is as it was on the day of the backup. Access you took away after that day is back, so look through the documents before you start it.
 
@@ -87,6 +121,8 @@ A restored server is as it was on the day of the backup. Access you took away af
 - PDFBrick is open source. A person who may open a document could change the app to ignore "no copying". What the server really controls is who gets the key.
 - An admin can give themselves access to any document. The history shows it, also under "Only changes to access and accounts".
 - Shutting out a device signs it out. The number it goes by is only what the app says, so someone who knows the password can sign in on it as a new device: change the password too.
+
+Who is trusted with what, and how to report a problem: [SECURITY.md](SECURITY.md).
 
 ## Tests
 
