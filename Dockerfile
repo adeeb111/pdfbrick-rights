@@ -4,6 +4,7 @@ WORKDIR /app
 COPY package.json rights.mjs LICENSE ./
 COPY src ./src
 COPY page ./page
+COPY vendor ./vendor
 RUN install -d -o node -g node -m 700 /data
 ENV RIGHTS_DATA=/data RIGHTS_HOST=0.0.0.0
 USER node

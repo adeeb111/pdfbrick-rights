@@ -6,7 +6,9 @@
    Settings, only as environment variables (a command line can be read by others on the same computer):
      RIGHTS_URL             the address of the server, https unless it is this computer
      RIGHTS_ASSISTANT_KEY   the key shown once when the assistant was made on the server's page
-   This one file is all it needs. It keeps nothing, and the server decides what the key may do. */
+   The server decides what the key may do, and this keeps nothing. Beside it, if they are there: AppDoor (src/appdoor.mjs), the
+   door an AI app comes through on this computer, and the commands of the Terminal (page/commands.js). Without them this file
+   works alone, and says so. */
 import { createInterface } from 'node:readline';
 
 const stop = message => { console.error(message); process.exit(1); };
@@ -51,7 +53,7 @@ const TOOLS = [
   ['how_a_change_stands', 'How a change stands', 'Says whether a suggestion waits for a person\'s yes ("waiting"), was made ("done"), was refused ("refused") or is over without an answer ("ended"). Without a number: all of yours.', object({ plan: text('The number (id) that suggest_changes gave back') }), a => [a.plan === undefined ? 'plans' : `plans/${id(a.plan)}`]],
 ].map(([name, title, description, inputSchema, ask, hints = read]) => ({ tool: { name, title, description, inputSchema, annotations: { title, ...hints } }, ask }));
 
-class Wrong extends Error {}
+class Wrong extends Error { expected = true; }
 /* (a number goes into an address, so it can be nothing else) */
 const id = v => { if (typeof v !== 'string' || !/^[\w-]{36}$/.test(v)) throw new Wrong('That is not the number of anything here. Look it up first.'); return v; };
 /** A day counts to its end where this computer is (`end`) or from its beginning. */
@@ -69,13 +71,36 @@ async function call({ tool, ask }, args) {
   for (const k of tool.inputSchema.required) if (args[k] === undefined) throw new Wrong(`"${k}" is needed.`);
   const [path, query = {}, body] = ask(args), url = new URL(`/api/assistant/${path}`, site);
   for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+  return readable(await fetched(url, body));
+}
+async function fetched(url, body) {
   let r, v;
   /* (never sent on to another address) */
   try { r = await fetch(url, { method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(30_000), headers: { Authorization: `Bearer ${KEY}`, ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) }); v = await r.json(); }
   catch { throw new Wrong('The PDFBrick Rights server does not answer. Is it running, and is RIGHTS_URL right?'); }
   if (!r.ok) throw new Wrong(typeof v?.message === 'string' ? v.message : 'The server had a problem.');
-  return readable(v);
+  return v;
 }
+
+/* ---- what stands beside this file, if it is there: a part that is missing or broken never stops the rest */
+const beside = async (what, file) => { try { return await import(file); } catch (e) { console.error(`${what} is not used: ${e.code === 'ERR_MODULE_NOT_FOUND' ? 'its files are not here' : 'it did not start'}.`); return null; } };
+const terminal = await beside('The Terminal', './page/commands.js');
+if (terminal) {
+  /* (only the commands that look: suggest_changes is the one way to a change) */
+  const looks = terminal.catalog({ helper: true, needs: 'look' }).filter(c => c.name !== 'help'), names = new Set(looks.map(c => c.name)), asks = async (method, path) => { const url = new URL(`/api/${path}`, site); if (method !== 'GET' || url.origin !== site.origin || !url.pathname.startsWith('/api/assistant/')) throw new Wrong('This cannot be done from here.'); return fetched(url); };
+  TOOLS.push({ tool: { name: 'look_with_a_command', title: 'A command that looks something up', description: `Runs one line of the server's Terminal, for looking only. Titles and names can be written in part; put quotes around them if they have spaces. The commands: ${looks.map(c => `${terminal.usage(c)} (${c.what})`).join('; ')}.`, inputSchema: object({ line: { ...text('The line, such as: who "Summer plan"'), maxLength: 1000 } }, 'line'), annotations: { title: 'A command that looks something up', ...read } },
+    run: async ({ line }) => {
+      if (typeof line !== 'string' || !line.trim() || line.length > 1000) throw new Wrong('Write one command.'); let c; try { c = terminal.parse(line, { helper: true }); } catch (e) { throw new Wrong(e.message); }
+      if (!names.has(c.command?.name)) throw new Wrong('Only commands that look something up work here.');
+      const r = await terminal.run(line, { call: asks, site: site.origin, helper: true }); if (r.exit) throw new Wrong(r.out); return { answer: r.out };
+    } });
+}
+const work = (t, args) => t.run ? t.run(args) : call(t, args);
+const appdoor = await beside('AppDoor', './src/appdoor.mjs');
+let door = null;
+if (appdoor) try {
+  door = appdoor.open(TOOLS, { run: work, may: async () => (await fetched(new URL('/api/assistant/about', site))).may, made: async p => (await fetched(new URL(`/api/assistant/plans/${id(p.id)}`, site))).id === p.id, changed: () => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n`) });
+} catch (e) { console.error('AppDoor is not used: it did not start.', e.message); }
 
 /* ---- the protocol: JSON-RPC 2.0 */
 const send = m => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`), fail = (id, code, message) => send({ id, error: { code, message } });
@@ -86,12 +111,13 @@ async function handle(m) {
   if (typeof m.id !== 'string' && typeof m.id !== 'number') return fail(null, -32600, 'The number of this request is not right.');
   const p = m.params ?? {}, done = result => send({ id: m.id, result });
   if (m.method === 'ping') return done({});
-  if (m.method === 'initialize') return done({ protocolVersion: VERSIONS.includes(p.protocolVersion) ? p.protocolVersion : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: 'pdfbrick-rights', title: 'PDFBrick Rights', version: '1.0.0' }, instructions: `Looks after who may open protected PDFs on a PDFBrick Rights server. ${WAITS} ${DATA}` });
-  if (m.method === 'tools/list') return done({ tools: TOOLS.map(t => t.tool) });
+  if (m.method === 'initialize') return done({ protocolVersion: VERSIONS.includes(p.protocolVersion) ? p.protocolVersion : VERSIONS[0], capabilities: { tools: door ? { listChanged: true } : {} }, serverInfo: { name: 'pdfbrick-rights', title: 'PDFBrick Rights', version: '1.0.0' }, instructions: `Looks after who may open protected PDFs on a PDFBrick Rights server. ${WAITS} ${DATA}` });
+  if (m.method === 'tools/list') return done({ tools: (door ? await door.list() : TOOLS).map(t => t.tool) });
   if (m.method === 'tools/call') {
     const t = TOOLS.find(x => x.tool.name === p.name), args = p.arguments ?? {}; if (!t) return fail(m.id, -32602, 'There is no such tool.');
     if (typeof args !== 'object' || Array.isArray(args)) return fail(m.id, -32602, 'The arguments are not right.');
-    try { const v = await call(t, args); return done({ content: [{ type: 'text', text: `${DATA}\n\n${JSON.stringify(v, null, 1)}` }] }); }
+    try {
+      const v = door ? await door.call(p.name, args).catch(e => { throw new Wrong(e.message); }) : await work(t, args); return done({ content: [{ type: 'text', text: `${DATA}\n\n${JSON.stringify(v, null, 1)}` }] }); }
     /* (refusals can carry a name or title somebody typed as well) */
     catch (e) { if (!(e instanceof Wrong)) console.error(e); return done({ isError: true, content: [{ type: 'text', text: e instanceof Wrong ? `This did not work: ${e.message}` : 'This did not work.' }] }); }
   }

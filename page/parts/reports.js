@@ -64,14 +64,17 @@ export default ({ api, head, link, move, me, day, clock, count, entries, endOf, 
       : k === 'right' ? [tiles('right', Object.entries(NAMES).map(([v, l]) => [v, v, l]), { small: true, chosen: [a.right], onchange: e => next({ right: e.target.value }) })] : [chooser(k, a[k]?.title ?? a[k] ?? '', v => next({ [k]: v })), without(k)]));
   };
   let typed = '', unsure = null;
+  /* (what the ready questions do not cover: loaded only now, and without it everything else works) */
+  const found = el('div', { role: 'status' });
+  const further = async text => { found.replaceChildren(el('p', { className: 'soft' }, 'Looking...')); let kids = null; try { const { further: ask } = await import('/asking.js'); kids = await ask(text, { api, link, move, role: me().role }); } catch {} found.replaceChildren(...kids ?? []); if (!kids) say('Not understood. Try other words, or press a question below.', true); };
   const box = () => { const input = el('input', { name: 'text', type: 'search', value: typed, maxLength: 300, required: true, autocomplete: 'off', placeholder: 'Who can open the summer plan?', 'aria-label': 'Your question' });
     return el('form', { className: 'card row', role: 'search', onsubmit: async e => {
       e.preventDefault(); const b = e.submitter; if (b) b.disabled = true; typed = input.value.trim();
-      try { const r = await api('POST', 'reports/ask', { text: typed }); if (!r.understood) { say('Not understood. Try other words, or press a question below.', true); return; } unsure = r.choices || r.missing || r.odd ? r : null; await move(...route(r)); if (r.odd) say(`Not understood: ${r.odd.join(', ')}. Look whether the rest is right.`, true); }
+      try { const r = await api('POST', 'reports/ask', { text: typed }); if (!r.understood) { await further(typed); return; } unsure = r.choices || r.missing || r.odd ? r : null; await move(...route(r)); if (r.odd) say(`Not understood: ${r.odd.join(', ')}. Look whether the rest is right.`, true); }
       catch (x) { say(x.message, true); } finally { if (b) b.disabled = false; }
     } }, el('span', { className: 'in grow' }, ico('search'), input), go('forward', 'Ask')); };
   const pages = {
-    async answers() { unsure = null; return [head('Answers', { about: me().role === 'admin' ? 'Ask in your own words, or press a question.' : 'About your own documents.' }), box(), el('div', { className: 'doors' }, Object.entries(ASK).map(([id, [icon, name, more]]) => link(['answer', id], 'door', el('span', { className: 'big' }, ico(icon)), el('b', {}, name), el('small', {}, more))))]; },
+    async answers() { unsure = null; found.replaceChildren(); return [head('Answers', { about: me().role === 'admin' ? 'Ask in your own words, or press a question.' : 'About your own documents.' }), box(), found, el('div', { className: 'doors' }, Object.entries(ASK).map(([id, [icon, name, more]]) => link(['answer', id], 'door', el('span', { className: 'big' }, ico(icon)), el('b', {}, name), el('small', {}, more))))]; },
     async answer(id, ...rest) {
       if (!Object.hasOwn(ASK, id)) return pages.answers();
       const a = read(id, rest), mine = unsure?.id === id ? unsure : null, up = ['answers'];

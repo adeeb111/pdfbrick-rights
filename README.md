@@ -42,7 +42,7 @@ On Linux, as a service that starts with the computer and starts again if it stop
 
 ```
 sudo useradd --system --home-dir /var/lib/pdfbrick-rights --shell /usr/sbin/nologin pdfbrick-rights
-sudo mkdir -p /opt/pdfbrick-rights && sudo cp -r package.json rights.mjs src page /opt/pdfbrick-rights/
+sudo mkdir -p /opt/pdfbrick-rights && sudo cp -r package.json rights.mjs src page vendor /opt/pdfbrick-rights/
 sudo install -d -o pdfbrick-rights -g pdfbrick-rights -m 700 /var/lib/pdfbrick-rights /var/backups/pdfbrick-rights
 sudo install -d -g pdfbrick-rights -m 750 /etc/pdfbrick-rights
 sudo nano /etc/pdfbrick-rights/settings          # one setting on each line: RIGHTS_BEHIND_PROXY=1
@@ -56,7 +56,7 @@ It expects Node at `/usr/bin/node`. There is a `Dockerfile` too; keep `/data` in
 
 **Is it well?** `/api/health` answers 200, or 503 when the server cannot write its data. Point your monitor at it.
 
-**A newer version:** make a backup, stop the server, replace `rights.mjs`, `src`, `page` and `package.json`, start it. The data is brought up to date by itself. An older version then refuses to start on it; to go back, restore the backup into an empty folder.
+**A newer version:** make a backup, stop the server, replace `rights.mjs`, `src`, `page`, `vendor` and `package.json`, start it. The data is brought up to date by itself. An older version then refuses to start on it; to go back, restore the backup into an empty folder.
 
 ## Reading without installing anything
 
@@ -89,7 +89,7 @@ An AI assistant or a script can look after access for you. Open **Documents**, t
 
 It acts for you and never can do more than you can at that moment. It ends after 90 days unless you choose otherwise, and one press switches it off. Its key is shown once: treat it like a password.
 
-**An AI app that speaks the Model Context Protocol (MCP):** copy `assistant.mjs` from this folder to the computer the app runs on. It needs Node 22 there and nothing else. Then add this to the app's settings, with your own address and key:
+**An AI app that speaks the Model Context Protocol (MCP):** put a copy of this folder on the computer the app runs on. It needs Node 22.13 there and nothing else. Then add this to the app's settings, with your own address and key:
 
 ```json
 {
@@ -105,7 +105,15 @@ It acts for you and never can do more than you can at that moment. It ends after
 
 What the assistant looks up (titles, names, history) goes to the AI app you connect, and from there to whoever runs it. The documents themselves do not: this server never has them.
 
+In front of it stands AppDoor, a door for AI apps: the app may only look things up, unless you chose more when you made the key. The server asks for your yes as before. `assistant.mjs` alone works too, but without AppDoor and without the commands of the Terminal; it says so when it starts.
+
 **A script** sends the key as `Authorization: Bearer KEY` to the addresses under `/api/assistant/`. They are listed at the end of `src/parts/assistants.mjs`.
+
+## Questions in your own words
+
+Under **Answers** you can type a question. The ready questions about access are answered from the server's own data. For anything else, MindBot runs in your browser: it finds the right help text, looks something up with a command, or puts a change into the line of the Terminal for you to read and send. It says when it does not know. Your question goes nowhere but to this server, and is not kept.
+
+MindBot and AppDoor are in the folder `vendor`. Without that folder everything else works. How to replace them: [vendor/PIN.md](vendor/PIN.md).
 
 ## The Terminal
 
