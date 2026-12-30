@@ -1,11 +1,13 @@
-/* Reading a protected document in the browser, without installing anything. The person picks the file they were sent; it is
-   opened on their own device and never goes to the server, which gives only the key, after asking who they are. Pages are
+/* Reading a protected document in the browser, without installing anything. The person picks the file they were sent, or
+   gets the locked one that is kept on the server (parts/files.js), by their name or with a link. Either way it is opened on
+   their own device with the key the server gives, after asking who they are; a file picked here is never sent. Pages are
    drawn as pictures: there is no copying, printing or saving here. (Like any screen, it can still be photographed.) */
 import { sealedIn, unseal } from '/sealed.js';
 import { saidInAddress } from '/said.js';
 import { signInForm } from '/code.js';
+import { sized } from '/parts/files.js';
 import { ownLine, standing } from '/parts/requests.js';
-import { $, btn, el, go, howToRead, ico, say } from '/ui.js';
+import { $, btn, el, empty, go, howToRead, ico, say } from '/ui.js';
 const main = $('main');
 let token = sessionStorage.getItem('rights'), open = null, turn = 0, zoom = 1, pdfium = null;
 /* files that were refused, to try again in this tab */
@@ -71,15 +73,16 @@ async function read(file) {
 const REFUSED = { 'no-access': 'lock', revoked: 'lock', expired: 'clock' }, WHY = { lockdown: 'shield', paused: 'clock', 'not-yet': 'calendar', 'used-up': 'clock', replaced: 'copy' }, LATER = ['lockdown', 'paused', 'not-yet'];
 const day = ms => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 async function refused(file, doc, e) {
-  const mine = ++turn, can = !LATER.includes(e.why), box = el('div', { className: 'asking' }); files.set(doc, file); say('');
+  /* (without a file: it was refused before it was sent from the server) */
+  const mine = ++turn, can = !LATER.includes(e.why), box = el('div', { className: 'asking' }), again = () => (file ? read(file) : fromHere(doc)); if (file) files.set(doc, file); say('');
   main.replaceChildren(el('section', { className: 'empty' }, el('span', { className: 'big' }, ico(WHY[e.why] ?? REFUSED[e.code])), el('h1', {}, 'You cannot open this now'), el('p', { className: 'soft', role: 'alert' }, e.message), box,
-    el('div', { className: 'row' }, btn('back', 'Try again', () => read(file)), btn('search', 'Choose another file', () => { turn++; choose(); }))));
+    el('div', { className: 'row' }, btn('back', 'Try again', again), btn('search', 'Choose another file', () => { turn++; choose(); }))));
   if (!can) return;
   const draw = ask => {
     const wait = ask?.state === 'open' || ask?.can, form = wait ? null : el('form', { onsubmit: async ev => {
       ev.preventDefault(); const b = ev.submitter, message = new FormData(ev.target).get('message').trim(); if (b) b.disabled = true;
       try { const r = await api('requests', { doc, message }); if (mine !== turn) return; draw({ state: 'open', at: Date.now(), message }); say(r.said); }
-      catch (x) { if (mine !== turn) return; if (x.status === 401) signedOut(); else if (x.code === 'open-already') return read(file); say(x.message, true); if (b) b.disabled = false; }
+      catch (x) { if (mine !== turn) return; if (x.status === 401) signedOut(); else if (x.code === 'open-already') return again(); say(x.message, true); if (b) b.disabled = false; }
     } }, el('div', { className: 'field' }, el('label', { htmlFor: 'message' }, 'A short message, if you like'), el('textarea', { id: 'message', name: 'message', maxLength: 300, rows: 3 })), go('send', ask ? 'Ask again' : 'Ask for access'));
     box.replaceChildren(...[ask ? ownLine(ask, day) : null, form].filter(Boolean));
   };
@@ -88,9 +91,67 @@ async function refused(file, doc, e) {
 }
 /** On the first screen: how one's own questions stand. Without an answer from the server, nothing is said. */
 async function myQuestions() {
-  const here = main.firstChild; let asks; try { ({ asks } = await api('requests/mine', undefined, 'GET')); } catch { return; }
-  if (main.firstChild !== here || !asks.length) return;
+  const here = main.querySelector('.drop'); let asks; try { ({ asks } = await api('requests/mine', undefined, 'GET')); } catch { return; }
+  if (!here.isConnected || !asks.length) return;
   here.after(el('section', { className: 'card' }, el('h2', {}, 'What you asked for'), asks.slice(0, 5).map(a => ownLine(a, day, files.has(a.doc) && a.state !== 'no' ? btn('back', 'Try again', () => read(files.get(a.doc))) : null)), asks.some(a => a.can) ? el('p', { className: 'soft' }, `${standing(asks.find(a => a.can))[1]}: choose the file again.`) : null));
+}
+
+/* ---- files kept on the server */
+/** Gets a file while it says how far it is. It may take as long as it likes, but not stand still. */
+async function getFile(path, body) {
+  const stop = new AbortController(), parts = [], bar = el('progress', { max: 100, value: 0, 'aria-label': 'How much has arrived' }); let idle, n = 0; const alive = () => { clearTimeout(idle); idle = setTimeout(() => stop.abort(), 45_000); };
+  noQuestion(); say(''); main.className = ''; main.replaceChildren(el('section', { className: 'empty' }, el('span', { className: 'big' }, ico('doc')), el('h1', {}, 'Getting the file'), bar)); alive();
+  try {
+    const r = await fetch(`/api/${path}`, { method: body ? 'POST' : 'GET', signal: stop.signal, headers: body ? { 'Content-Type': 'application/json' } : { Authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
+    if (!r.ok) { const v = await r.json().catch(() => ({})); throw new Refused(r.status, v.code ?? 'server', v.message ?? 'The server had a problem.', v.why); }
+    const all = Number(r.headers.get('content-length')) || 1, from = r.body.getReader();
+    for (;;) { const { done, value } = await from.read(); if (done) break; parts.push(value); n += value.length; bar.value = Math.min(100, Math.round(n / all * 100)); alive(); }
+    return new File(parts, decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(r.headers.get('content-disposition'))?.[1] ?? 'Document.pdf'), { type: 'application/pdf' });
+  } catch (e) { throw e instanceof Refused ? e : new Refused(0, 'unreachable', 'The file did not arrive. Try again.'); } finally { clearTimeout(idle); }
+}
+/** Puts it into this device's downloads, still locked. */
+function keep(file) { const a = el('a', { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60_000); say('Saved in your downloads, still locked.'); }
+/** One of one's own documents, to read here or to save. */
+async function fromHere(doc, save = false) {
+  const mine = ++turn;
+  try { const file = await getFile(`docs/${doc}/file`); if (mine !== turn) return; choose(); if (save) keep(file); else await read(file); }
+  catch (e) { if (mine !== turn) return; if (e.status === 401) { signedOut(); return say(e.message, true); } if (e.status === 403 && REFUSED[e.code]) return refused(null, doc, e); choose(); say(e.message, true); }
+}
+/** On the first screen: what may be read now and has its file on the server, a part at a time. */
+async function myDocs() {
+  const here = main.querySelector('.drop'), ask = after => api(`files/mine${after ? `?after=${after}` : ''}`, undefined, 'GET'); let r; try { r = await ask(); } catch { return; }
+  if (!here.isConnected || !r.docs.length) return;
+  const row = d => el('div', { className: 'line who' }, ico('doc'), el('span', { className: 'grow' }, el('b', {}, d.title), el('small', {}, sized(d.size))), btn('read', 'Read', () => fromHere(d.id), 'go'), btn('save', 'Save', () => fromHere(d.id, true)));
+  const list = el('div', {}, r.docs.map(row)), more = btn('clock', 'Older', async () => { more.disabled = true; try { r = await ask(r.docs.at(-1).id); list.append(...r.docs.map(row)); more.hidden = !r.more; } catch (x) { if (x.status === 401) signedOut(); say(x.message, true); } finally { more.disabled = false; } }); more.hidden = !r.more;
+  here.before(el('section', { className: 'card' }, el('h2', {}, 'Your documents'), list, more));
+}
+
+/* a file that was saved with a link, for reading it right after signing in */
+let held = null;
+function saved(file) { main.replaceChildren(empty('check', 'Saved in your downloads', 'It is still locked. Open it here or in PDFBrick.', btn('read', token ? 'Read it here' : 'Sign in and read', () => { held = file; if (token) begin(); else signIn(); }, 'go'))); keep(file); }
+
+/* ---- a link to a file. Its secret came after the # and is kept for this tab alone, so reloading and the company sign-in lose
+   nothing. Only a press gets the file: a mail program that looks at the page uses nothing up */
+const LINK = 'rights.link';
+async function linked() {
+  const mine = ++turn, secret = sessionStorage.getItem(LINK), gone = () => sessionStorage.removeItem(LINK), other = () => { gone(); turn++; if (token) choose(); else signIn(); };
+  const bad = e => {
+    if (e.code !== 'link-over') { main.replaceChildren(empty('warn', 'This did not work', e.message, btn('back', 'Try again', linked, 'go'))); return; }
+    gone(); main.replaceChildren(empty('close', 'This link does not work any more', 'Ask the person who sent it for a new one.', btn('forward', 'Go on', other)));
+  };
+  const get = save => async () => {
+    /* (first who they are, then the file: the link may work only once) */
+    if (!save && !token) return signIn();
+    const now = ++turn;
+    /* (signed out meanwhile: found out before the link is used, not after) */
+    if (!save) try { await api('me', undefined, 'GET'); } catch (e) { if (now !== turn) return; if (e.status === 401) signedOut(); return say(e.message, true); }
+    if (now !== turn) return;
+    try { const file = await getFile('files/link/get', { secret }); if (now !== turn) return; gone(); if (save) saved(file); else { choose(); await read(file); } } catch (e) { if (now === turn) bad(e); }
+  };
+  noQuestion(); main.className = ''; $('header').hidden = !token; for (const b of ['less', 'more', 'close']) $(`#${b}`).hidden = true; $('#title').textContent = document.title = 'Read a document'; $('#where').textContent = '';
+  let v; try { v = await api('files/link/look', { secret }); } catch (e) { if (mine === turn) bad(e); return; }
+  if (mine !== turn) return;
+  main.replaceChildren(empty('lock', 'Someone sent you a document', `It is locked, ${sized(v.size)}. ${token ? 'It opens if it was shared with you.' : 'To open it, sign in with the name you were given.'}`, el('div', { className: 'row' }, btn('read', token ? 'Read it here' : 'Sign in and read', get(false), 'go'), btn('save', 'Save the file', get(true))), token ? btn('search', 'Something else', other) : null));
 }
 
 /* ---- "I have read this", when the owner asks for it. Reading never waits for it */
@@ -170,12 +231,14 @@ function mark(g, w, h, name) {
 }
 
 /* ---- signing in and choosing the file */
-const signedOut = () => { turn++; files.clear(); token = null; sessionStorage.removeItem('rights'); signIn(); };
+const signedOut = () => { turn++; files.clear(); held = null; token = null; sessionStorage.removeItem('rights'); signIn(); };
+/** After signing in: the link or the document they came for, or the first screen. */
+const begin = () => { const doc = wanted, file = held; wanted = held = null; if (file) { choose(); read(file); } else if (sessionStorage.getItem(LINK)) linked(); else if (doc) fromHere(doc); else choose(); };
 function signIn() {
   noQuestion();
   $('header').hidden = true; main.className = '';
   /* (an account that still has to set up its phone code does that on the other page, which has the same session) */
-  signInForm({ title: 'Read a document', about: 'Sign in with the name you were given.', send: v => api('login', v), say, company, to: '/sso/start?to=view', done: v => { token = v.token; sessionStorage.setItem('rights', token); if (v.setUp) location.href = '/'; else choose(); } });
+  signInForm({ title: 'Read a document', about: 'Sign in with the name you were given.', send: v => api('login', v), say, company, to: '/sso/start?to=view', done: v => { token = v.token; sessionStorage.setItem('rights', token); if (v.setUp) location.href = '/'; else begin(); } });
 }
 function choose() {
   noQuestion();
@@ -184,17 +247,22 @@ function choose() {
   const pick = el('input', { type: 'file', accept: '.pdf,application/pdf', hidden: true, onchange: () => { if (pick.files[0]) read(pick.files[0]); } });
   main.replaceChildren(el('section', { className: 'empty drop' }, el('span', { className: 'big' }, ico('doc')), el('h1', {}, 'Open the file you were sent'), el('p', { className: 'soft' }, 'Drop it here, or choose it.'), btn('search', 'Choose a file', () => pick.click(), 'go'), pick),
     howToRead());
-  myQuestions();
+  myDocs(); myQuestions();
 }
 for (const t of ['dragover', 'drop', 'dragleave']) document.addEventListener(t, e => { e.preventDefault(); document.querySelector('.drop')?.classList.toggle('over', t === 'dragover'); if (t === 'drop' && token && !open && e.dataTransfer?.files[0]) read(e.dataTransfer.files[0]); });
 for (const [id, icon, text] of [['less', 'minus'], ['more', 'plus'], ['close', 'close', 'Close'], ['out', 'out', 'Sign out']]) { $(`#${id}`).replaceChildren(ico(icon), ...(text ? [el('span', {}, text)] : [])); if (text) $(`#${id}`).setAttribute('aria-label', text); }
 const resize = by => { if (!open) return; const y = scrollY / document.body.scrollHeight; zoom = Math.min(3, Math.max(.5, zoom * by)); show(); scrollTo(0, y * document.body.scrollHeight); };
 $('#less').addEventListener('click', () => resize(1 / 1.25)); $('#more').addEventListener('click', () => resize(1.25));
 $('#close').addEventListener('click', () => { say(''); closeDoc(); });
-$('#out').addEventListener('click', async () => { if (open) closeDoc(); const over = api('logout').catch(() => {}); signedOut(); say(''); await over; });
+$('#out').addEventListener('click', async () => { if (open) closeDoc(); sessionStorage.removeItem(LINK); const over = api('logout').catch(() => {}); signedOut(); say(''); await over; });
 const ticket = /^#ticket=([\w-]{43})$/.exec(location.hash)?.[1];
 const company = (await fetch('/api/about').then(r => r.json()).catch(() => ({}))).sso, said = saidInAddress();
+/* (the address of a link, or of one's own document on the first page) */
+function came() { const secret = /^#file=([\w-]{43})$/.exec(location.hash)?.[1], doc = /^#doc=([\w-]{36})$/.exec(location.hash)?.[1]; if (secret) sessionStorage.setItem(LINK, secret); if (doc) { wanted = doc; sessionStorage.removeItem(LINK); } if (secret || doc) history.replaceState(null, '', '/view'); return !!(secret || doc); }
+let wanted = null; came();
+/* (another link opened in the same tab: the page is not loaded anew) */
+addEventListener('hashchange', () => { if (!came()) return; if (open) closeDoc(); turn++; if (token || sessionStorage.getItem(LINK)) begin(); });
 if (ticket || said) history.replaceState(null, '', '/view');
 if (said) say(said, true);
 if (ticket) { try { token = (await api('sso/finish', { ticket })).token; sessionStorage.setItem('rights', token); } catch (x) { say(x.message, true); } }
-if (token) choose(); else signIn();
+if (token) begin(); else if (sessionStorage.getItem(LINK)) linked(); else signIn();

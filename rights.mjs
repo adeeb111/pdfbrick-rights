@@ -2,7 +2,7 @@
 /* node rights.mjs                     starts the server
    node rights.mjs add-admin NAME      makes an admin account (the password is asked for)
    node rights.mjs reset-admin NAME    gives an account a new password and makes it an admin, when nobody can sign in
-   node rights.mjs backup FILE         writes everything into one encrypted file (the server may go on running)
+   node rights.mjs backup FILE         writes the database and keys into one encrypted file (the server may go on running)
    node rights.mjs auto-backup         makes one now with the settings for automatic backups below, and checks it
    node rights.mjs check-backup FILE   proves a backup can be restored, and changes nothing
    node rights.mjs restore FILE        puts a backup into an empty data folder, here or on another computer
