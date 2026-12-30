@@ -55,8 +55,10 @@ export function restore(from, dir, passphrase, now) {
   } finally { rmSync(made, { recursive: true, force: true }); }
 }
 
-/** Restores into a folder of its own that is thrown away: says whether the backup would work. */
-export function checkBackup(from, passphrase) {
-  const t = mkdtempSync(join(tmpdir(), 'rights-check-'));
+export const CHECKING = 'rights-check-';
+/** Restores into a folder of its own that is thrown away: says whether the backup would work. `near`: where that folder is
+ *  made. For a moment it holds the keys, so the server's own backups are checked beside the keys that are there anyway. */
+export function checkBackup(from, passphrase, near = tmpdir()) {
+  const t = mkdtempSync(join(near, CHECKING));
   try { return restore(from, join(t, 'data'), passphrase); } finally { rmSync(t, { recursive: true, force: true }); }
 }

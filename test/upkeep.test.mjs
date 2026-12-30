@@ -26,7 +26,9 @@ test('automatic backups are checked, the oldest go and nothing else, and a failu
   const to = join(d, 'backups'), passFile = join(d, 'pass.txt'), set = { to, passFile, keep: 2 }; writeFileSync(passFile, `${PHRASE}\n`);
   assert.throws(() => autoBackup(join(d, 'data'), set, now), /not there/); assert.match(s.status().backupProblem, /not there/);
   mkdirSync(to); writeFileSync(join(to, 'mine.bak'), 'x');
+  mkdirSync(join(d, 'data', 'rights-check-cutoff'));
   for (let i = 0; i < 4; i++) { clock += DAY; autoBackup(join(d, 'data'), set, now); }
+  assert.deepEqual(readdirSync(join(d, 'data')).filter(f => f.startsWith('rights-check-')), []);
   const files = readdirSync(to).sort(); assert.deepEqual(files, ['mine.bak', 'pdfbrick-rights-2030-01-04-000000.bak', 'pdfbrick-rights-2030-01-05-000000.bak']);
   assert.equal(checkBackup(join(to, files[2]), PHRASE).documents, 1); assert.equal(s.status().backupProblem, null); assert.equal(s.status().lastBackup, clock);
   writeFileSync(passFile, 'short'); clock += DAY; assert.throws(() => autoBackup(join(d, 'data'), set, now), /12/); assert.equal(readdirSync(to).length, 3);

@@ -1,0 +1,6 @@
+{ "realm": "test", "enabled": true, "sslRequired": "none",
+  "clients": [{ "clientId": "rights", "secret": "test-only-secret", "publicClient": false, "standardFlowEnabled": true, "directAccessGrantsEnabled": false, "redirectUris": ["http://127.0.0.1:8750/sso/back"], "attributes": { "pkce.code.challenge.method": "S256" } }],
+  "users": [
+    { "username": "dana", "enabled": true, "emailVerified": true, "email": "dana@example.com", "firstName": "Dana", "lastName": "Example", "credentials": [{ "type": "password", "value": "test-only-password" }] },
+    { "username": "omar", "enabled": true, "emailVerified": true, "email": "omar@example.com", "firstName": "Omar", "lastName": "Example", "credentials": [{ "type": "password", "value": "test-only-password" }] }
+  ] }

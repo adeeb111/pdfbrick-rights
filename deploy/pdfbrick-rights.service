@@ -1,0 +1,43 @@
+# Runs the server as a service of its own on Linux (systemd): it starts with the computer, starts again if it stops, and
+# may write only its own data and the backup folder. How to install it: "Running it for real" in the README.
+[Unit]
+Description=PDFBrick Rights
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/node /opt/pdfbrick-rights/rights.mjs
+EnvironmentFile=/etc/pdfbrick-rights/settings
+Environment=RIGHTS_DATA=/var/lib/pdfbrick-rights
+User=pdfbrick-rights
+Group=pdfbrick-rights
+StateDirectory=pdfbrick-rights
+StateDirectoryMode=0700
+UMask=0077
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+
+# The backup folder. Another one: systemctl edit pdfbrick-rights, and add its ReadWritePaths line there.
+ReadWritePaths=-/var/backups/pdfbrick-rights
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { backup, checkBackup } from './backup.mjs';
+import { backup, checkBackup, CHECKING } from './backup.mjs';
 import { openStore } from './store.mjs';
 
 const DAY = 86_400_000, HOUR = 3_600_000;
@@ -34,9 +34,11 @@ export function autoBackup(data, { to, passFile, keep }, now = () => Date.now())
     const pass = readFileSync(passFile, 'utf8').replace(/\r?\n$/, '');
     /* (never made here: a disk that is not plugged in would get its backups written beside the server instead) */
     if (!existsSync(to)) throw new Error(`The backup folder ${to} is not there.`);
+    /* (left by a check that was cut off: it holds the keys) */
+    for (const f of readdirSync(data)) if (f.startsWith(CHECKING)) rmSync(join(data, f), { recursive: true, force: true });
     const name = `pdfbrick-rights-${new Date(now()).toISOString().slice(0, 19).replace('T', '-').replaceAll(':', '')}.bak`, file = join(to, name);
     const { documents } = backup(data, file, pass, now); made = file;
-    if (checkBackup(file, pass).documents !== documents) throw new Error('The backup does not hold every document.');
+    if (checkBackup(file, pass, data).documents !== documents) throw new Error('The backup does not hold every document.');
     made = null;
     const old = readdirSync(to).filter(f => NAMED.test(f)).sort().slice(0, -keep);
     for (const f of old) rmSync(join(to, f));
