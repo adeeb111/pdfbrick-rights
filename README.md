@@ -66,6 +66,36 @@ People can also open `/view` on the server's address, sign in and choose the fil
 
 Give access to a group and everyone in it has it, for as long as they are in it. Access given to a person by name comes before their groups, and so does access taken away from them.
 
+## Assistants
+
+An AI assistant or a script can look after access for you. Open **Documents**, then **Assistants**, and choose what it may do:
+
+| Choice | What happens |
+| --- | --- |
+| Look things up | It sees titles, who may open what and what happened. It changes nothing |
+| Suggest changes | Each change waits on your first screen until you say yes, for 7 days |
+| Small changes by itself | It may let a few people a day read something they had nothing on. Everything else waits for your yes |
+
+It acts for you and never can do more than you can at that moment. It ends after 90 days unless you choose otherwise, and one press switches it off. Its key is shown once: treat it like a password.
+
+**An AI app that speaks the Model Context Protocol (MCP):** copy `assistant.mjs` from this folder to the computer the app runs on. It needs Node 22 there and nothing else. Then add this to the app's settings, with your own address and key:
+
+```json
+{
+  "mcpServers": {
+    "pdfbrick-rights": {
+      "command": "node",
+      "args": ["/path/to/assistant.mjs"],
+      "env": { "RIGHTS_URL": "https://rights.example.com", "RIGHTS_ASSISTANT_KEY": "pdfbrick_assistant_..." }
+    }
+  }
+}
+```
+
+What the assistant looks up (titles, names, history) goes to the AI app you connect, and from there to whoever runs it. The documents themselves do not: this server never has them.
+
+**A script** sends the key as `Authorization: Bearer KEY` to the addresses under `/api/assistant/`. They are listed at the end of `src/parts/assistants.mjs`.
+
 ## A second step: a code from the phone
 
 After the password, the server asks for six digits from an authenticator app on the person's phone. Anyone with a password
@@ -133,7 +163,7 @@ Each backup is restored once to prove it works. When one fails, or the master ke
 
 **It was interrupted** (power cut, closed window)? The server refuses to start there and says so. Run the same command again: it clears what the unfinished restore left, and nothing else, and starts from the beginning. The backup file is never changed.
 
-A restored server is as it was on the day of the backup. Access you took away after that day is back, so look through the documents before you start it.
+Assistants are switched off by a restore: make new ones. A restored server is as it was on the day of the backup. Access you took away after that day is back, so look through the documents before you start it.
 
 **Moving to another computer:** back up, stop the old server, restore on the new one, and point the same address at it. The address is inside every protected document, so choose one you can keep, such as `rights.example.com`.
 
