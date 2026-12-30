@@ -62,7 +62,8 @@ test('a backup brings everything back in another place; a new master key loses n
   const me = s => ({ id: s.users().find(u => u.name === 'Ben').id, name: 'Ben', role: 'reader' }), keyIn = s => s.openDoc(me(s), id, device).key;
   assert.throws(() => backup(dir, file, 'short'), /12/); backup(dir, file, 'a long test passphrase', () => clock); assert.throws(() => backup(dir, file, 'a long test passphrase'), /already/);
   assert.equal((await call('Root', 'GET', 'status')).lastBackup, clock);
-  for (const s of [key, 'Plan', 'Ben']) assert.ok(!readFileSync(file).includes(s));
+  /* (long enough that chance does not write it: three letters turn up in scrambled bytes now and then) */
+  for (const s of [key, 'SQLite format 3', 'CREATE TABLE', 'new master key']) assert.ok(!readFileSync(file).includes(s));
   assert.throws(() => checkBackup(file, 'another passphrase'), /wrong/); assert.ok(checkBackup(file, 'a long test passphrase').documents >= 1);
   const torn = readFileSync(file); torn[torn.length - 5] ^= 1; writeFileSync(join(away, 'torn.bak'), torn); assert.throws(() => checkBackup(join(away, 'torn.bak'), 'a long test passphrase'), /damaged/);
   restore(file, join(away, 'new'), 'a long test passphrase', () => clock); assert.throws(() => restore(file, join(away, 'new'), 'a long test passphrase'), /already a server/);
